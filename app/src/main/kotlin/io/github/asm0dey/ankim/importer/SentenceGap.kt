@@ -37,7 +37,7 @@ class SentenceGaps {
         val lead = example.lead ?: return
         notes++
         count(example.letters(lead), 1)
-        if (example.letters(lead) == letters(example.value.orEmpty())) example.leadBefore(lead)?.let { count(example.letters(it), -1) }
+        if (example.letters(lead) == letters(example.value.orEmpty())) example.joinedBefore(lead)?.let { count(example.letters(it), -1) }
     }
 
     private fun count(
@@ -85,14 +85,14 @@ private class Example(
     val form: Int,
 ) {
     /** Where the word is that stands right before the form and could be a form of [value]. */
-    val lead = leadBefore(form)
+    val lead = joinedBefore(form)?.takeIf { isLike(letters(it), letters(value.orEmpty())) }
 
     fun letters(at: Int) = letters(tokens[at].value)
 
-    fun leadBefore(at: Int): Int? {
+    /** Where the word right before the one [at] is, if nothing but spaces, quotes or brackets separates them. */
+    fun joinedBefore(at: Int): Int? {
         val before = tokens.getOrNull(at - 1) ?: return null
-        val isJoined = joint.matches(sentence.substring(before.range.last + 1, tokens[at].range.first))
-        return (at - 1).takeIf { isJoined && isLike(letters(before.value), letters(value.orEmpty())) }
+        return (at - 1).takeIf { joint.matches(sentence.substring(before.range.last + 1, tokens[at].range.first)) }
     }
 
     companion object {

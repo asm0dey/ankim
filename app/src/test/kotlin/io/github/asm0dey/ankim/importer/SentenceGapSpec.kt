@@ -209,6 +209,14 @@ class SentenceGapSpec :
             deck(121).gap("el coche", "Vemos el coche.")?.answer shouldBe "el"
         }
 
+        test("a word that stands before the value of other words is no lead") {
+            val withoutArticle = rows("el tren, el coche, el barco, el metro, el avión", "Viajamos en _.")
+            val rows = withoutArticle + rows("la casa, la mesa, la silla, la puerta, la ventana", "Está en la _.")
+            GapDeck(listOf("la", "el"), withoutArticle).gap("el taxi", "Viajamos en taxi.")?.answer shouldBe "en"
+            GapDeck(listOf("la", "el"), rows).gap("el taxi", "Viajamos en taxi.") shouldBe null
+            GapDeck(listOf("la", "el"), rows).gap("la calle", "Está en la calle.")?.answer shouldBe "la"
+        }
+
         test("an invisible mark can join the parts of a word") {
             GapDeck(emptyList(), emptyList()).gap("رفته", "من رفته\u200Cام.") shouldBe
                 Gap("من $GAP.", "رفته\u200Cام", "رفته", "translation", null)
