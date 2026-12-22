@@ -61,9 +61,13 @@ class StudyFixture : ExternalResource() {
         temp.delete()
     }
 
-    fun runner() = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, canSpeak = { false })
+    fun runner(canSpeak: (String?) -> Boolean = { false }) =
+        SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, canSpeak)
 
-    suspend fun deck(name: String): Long = dao.insertDeck(Deck(name = name, enabled = true, language = null))
+    suspend fun deck(
+        name: String,
+        language: String? = null,
+    ): Long = dao.insertDeck(Deck(name = name, enabled = true, language = language))
 
     private suspend fun add(
         item: Item,

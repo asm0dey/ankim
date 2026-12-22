@@ -1,5 +1,6 @@
 package io.github.asm0dey.ankim.session
 
+import io.github.asm0dey.ankim.data.LastStart
 import io.github.asm0dey.ankim.data.Track
 import kotlin.math.roundToInt
 
@@ -28,9 +29,8 @@ data class Load(
     /** The chosen minutes for a new user, else what was really studied lately. */
     val minutesPerDay: Float,
     val dueCount: Int,
-    /** Tracks studied for the first time today, with those for grammar. */
+    /** Tracks studied for the first time today. */
     val newToday: Int,
-    val grammarToday: Int,
 )
 
 /** [recall] is the probability that the user still knows the answer. */
@@ -41,11 +41,13 @@ data class DueTrack(
     val recall: Float,
 )
 
+/** A track to be started: the first one of a new item, or a follow-up of one that was begun before. */
 data class FreshTrack(
     val track: Track,
+    val deckId: Long,
     /** Of the item. */
     val front: String,
-    val isGrammar: Boolean,
+    val isFollowUp: Boolean,
 )
 
 /** The median of the last answer times. */
@@ -63,9 +65,6 @@ fun newItemLimit(
     target: Int,
 ): Int = (NEW_ITEMS * load.minutesPerDay.coerceAtMost(target.toFloat()) / NEW_ITEMS_MINUTES).roundToInt().coerceAtLeast(1)
 
-/** How many of [newItemLimit] may be grammar. */
-fun grammarLimit(newItemLimit: Int): Int = newItemLimit / 3
-
 /** Whether the reviews that wait leave no time for new items. [paused] is the last result. */
 fun pauseNewItems(
     paused: Boolean,
@@ -80,9 +79,12 @@ fun pauseNewItems(
 }
 
 /**
- * At most [size] tracks, no two of the same item or of items with the same front. [fresh] is in the order in which they
- * should be started. [early] is for the places that nothing else takes: the limit for new items follows the minutes studied, so
- * ever shorter sessions would bring ever fewer new items.
+ * At most [size] tracks, no two of the same item or of items with the same front. The new items in [fresh] are in the order
+ * in which they should be started, and so are the follow-ups. [early] is for the places that nothing else takes: the limit
+ * for new items follows the minutes studied, so ever shorter sessions would bring ever fewer new items.
+ *
+ * At most [newLeft] are started. New items and follow-ups alternate, beginning with a follow-up if [followUpFirst]. That
+ * holds for the day, however many sessions it has: [ahead] is how many more new items than follow-ups were started today.
  */
 fun pickTracks(
     due: List<DueTrack>,
@@ -90,7 +92,8 @@ fun pickTracks(
     early: List<DueTrack>,
     size: Int,
     newLeft: Int,
-    grammarLeft: Int,
+    ahead: Int,
+    followUpFirst: Boolean,
 ): List<Track> {
     val picked = LinkedHashMap<Long, Track>()
     val fronts = HashSet<String>()
@@ -108,27 +111,41 @@ fun pickTracks(
     val bestFirst = due.sortedByDescending { it.recall }
     val dueSize = size - minOf(NEW_PLACES, newLeft, fresh.size).coerceAtLeast(0)
     for (it in bestFirst) if (picked.size < dueSize) add(it.track, it.front)
-    var new = 0
-    var grammar = 0
-    for (it in fresh) {
-        if (new >= newLeft) break
-        if (it.isGrammar && grammar >= grammarLeft) continue
-        if (add(it.track, it.front)) {
-            new++
-            if (it.isGrammar) grammar++
-        }
+
+    val (followUps, newItems) = fresh.partition { it.isFollowUp }.toList().map { it.iterator() }
+    var lead = ahead
+    repeat(newLeft) {
+        val isFollowUpDue = lead > 0 || (lead == 0 && followUpFirst)
+        val turns = if (isFollowUpDue) listOf(followUps, newItems) else listOf(newItems, followUps)
+        val next = turns.find { waiting -> waiting.asSequence().any { add(it.track, it.front) } }
+        if (next === newItems) lead++ else lead--
     }
+
     // In places that were kept for new ones, but not used.
     for (it in bestFirst) add(it.track, it.front)
     for (it in early.sortedBy { it.recall }) add(it.track, it.front)
     return picked.values.toList()
 }
 
-/** The order for new tracks. The lists of [decks] take turns, and grammar gets every third place. */
-fun inTurns(decks: List<List<FreshTrack>>): List<FreshTrack> {
-    val grammar = takeTurns(decks.map { deck -> deck.filter { it.isGrammar }.sortedBy { it.track.queuedAt } })
-    val new = takeTurns(decks.map { deck -> deck.filter { !it.isGrammar } })
-    return takeTurns(listOf(new.chunked(2), grammar.chunked(1))).flatten()
+/**
+ * [fresh], which is in the order of the items, in the order in which it should be started. With new items the decks take
+ * turns, and the one that has waited longest begins, or else a small limit would always go to the same decks. Follow-ups go
+ * in the order in which they were queued.
+ */
+fun inTurns(
+    fresh: List<FreshTrack>,
+    lastStarts: List<LastStart>,
+): List<FreshTrack> {
+    val (followUps, newItems) = fresh.partition { it.isFollowUp }
+    val last = lastStarts.filter { !it.isFollowUp }.associate { it.deckId to it.at }
+    val decks = newItems.groupBy { it.deckId }.toSortedMap(compareBy({ last[it] ?: Long.MIN_VALUE }, { it }))
+    return takeTurns(decks.values.toList()) + followUps.sortedBy { it.track.queuedAt }
+}
+
+/** Whether new items were started more recently than follow-ups. A limit of 1 would always go to one of them otherwise. */
+fun isFollowUpNext(lastStarts: List<LastStart>): Boolean {
+    fun last(isFollowUp: Boolean) = lastStarts.filter { it.isFollowUp == isFollowUp }.maxOfOrNull { it.at } ?: Long.MIN_VALUE
+    return last(isFollowUp = true) < last(isFollowUp = false)
 }
 
 private fun <T> takeTurns(lists: List<List<T>>): List<T> =

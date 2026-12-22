@@ -58,15 +58,15 @@ data class SessionEnd(
 /**
  * Runs one session at a time. All of its state is in the database, so that a session survives the app.
  *
- * [fsrs] is asked for each time, because tuning changes it. [canSpeak] tells whether the phone can read words aloud that have
- * no recording.
+ * [fsrs] is asked for each time, because tuning changes it. [canSpeak] tells whether the phone can read words of a language
+ * aloud. It is asked for those without a recording.
  */
 class SessionRunner(
     private val db: AnkimDatabase,
     private val fsrs: suspend () -> Fsrs,
     private val settings: Settings,
     private val clock: Clock,
-    private val canSpeak: () -> Boolean,
+    private val canSpeak: (language: String?) -> Boolean,
 ) {
     private val dao = db.dao()
     private val mutex = Mutex()
@@ -116,7 +116,7 @@ class SessionRunner(
                 db.withTransaction {
                     val current = load(checkNotNull(dao.session(question.sessionId)))
                     val plan = current.plan
-                    val track = current.track
+                    val track = current.track?.track
                     if (track == null || current.session.finishedAt != null || current.question != question) {
                         save(current)
                     } else {
@@ -183,8 +183,7 @@ class SessionRunner(
                 secondsPerAnswer = secondsPerAnswer(dao.lastDurations(TIMED_ANSWERS)),
                 minutesPerDay = minutesPerDay(today) ?: target.toFloat(),
                 dueCount = due.size,
-                newToday = started.total,
-                grammarToday = started.grammar,
+                newToday = started.newItems + started.followUps,
             )
         val wasPaused = settings.newItemsPaused.first()
         val isPaused = pauseNewItems(wasPaused, load)
@@ -192,26 +191,27 @@ class SessionRunner(
         val limit = if (isPaused) 0 else newItemLimit(load, target)
 
         val fresh = if (limit > load.newToday) freshInTurns(dayStart) else emptyList()
-
+        // Without the starts of today, or else it would change from session to session.
+        val followUpFirst = isFollowUpNext(dao.lastStarts(before = dayStart))
         val size = sessionSize(load)
 
         fun pick(early: List<DueTrack>) =
-            pickTracks(due, fresh, early, size, limit - load.newToday, grammarLimit(limit) - load.grammarToday)
+            pickTracks(
+                due,
+                fresh,
+                early,
+                size,
+                limit - load.newToday,
+                started.newItems - started.followUps,
+                followUpFirst,
+            )
         // There can be thousands of early ones, so they are only read when there is room.
         return pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs).withRecall())
     }
 
-    /** The deck that has waited longest begins, or else a small limit would always go to the same decks. */
     private suspend fun freshInTurns(dayStart: Long): List<FreshTrack> {
-        val order = dao.decksByLastStart()
-        return dao
-            .freshTracks(dayStart)
-            .filter { it.hasQuestion }
-            .groupBy({ it.deckId }) { FreshTrack(it.track, it.front, it.isGrammar) }
-            .entries
-            .sortedWith(compareBy({ (deck) -> order.indexOf(deck) }, { (deck) -> deck }))
-            .map { it.value }
-            .let(::inTurns)
+        val fresh = dao.freshTracks(dayStart).filter { it.hasQuestion }
+        return inTurns(fresh.map { FreshTrack(it.track, it.deckId, it.front, it.isFollowUp) }, dao.lastStarts())
     }
 
     /** The average of the last days before [today], as far back as there was something to study. Null in the first days. */
@@ -241,10 +241,10 @@ class SessionRunner(
     /** The session without the tracks that can't be studied any more. */
     private suspend fun load(session: Session): Current {
         val saved = planFrom(session.plan)
-        val tracks = dao.studyTracks(saved.left).filter { it.hasQuestion }.associate { it.track.id to it.track }
+        val tracks = dao.studyTracks(saved.left).filter { it.hasQuestion }.associateBy { it.track.id }
         val plan = saved.copy(left = saved.left.filter(tracks::containsKey))
         val track = plan.left.firstOrNull()?.let(tracks::getValue)
-        return Current(session, plan, track, track?.let { dao.item(it.itemId) })
+        return Current(session, plan, track, track?.let { dao.item(it.track.itemId) })
     }
 
     private suspend fun save(current: Current): Current {
@@ -253,17 +253,18 @@ class SessionRunner(
     }
 
     private suspend fun show(current: Current): SessionState {
-        val (session, plan, track, item) = current
+        val (session, plan, next, item) = current
         val exercise =
-            if (track == null || item == null) {
+            if (next == null || item == null) {
                 null
             } else {
+                val track = next.track
                 val needsWords = session.mode == Mode.PRACTICE && track.kind != TrackKind.GAP && track.kind != TrackKind.PLAIN
                 val pool = if (needsWords) words.getOrPut(item.deckId) { dao.words(item.deckId) } else emptyList()
                 withContext(Dispatchers.Default) {
                     // The same after a restart, and another one when the question comes back.
                     val random = Random(session.id shl 32 or plan.answers.toLong())
-                    exerciseFor(track, item, pool, session.mode, item.audio != null || canSpeak(), random)
+                    exerciseFor(track, item, pool, session.mode, item.audio != null || canSpeak(next.language), random)
                 }
             }
         shown = current.question
@@ -282,10 +283,10 @@ private data class Current(
     val session: Session,
     val plan: Plan,
     /** What is asked next. */
-    val track: Track?,
+    val track: StudyTrack?,
     val item: Item?,
 ) {
-    val question get() = Question(session.id, plan.answers, track?.id)
+    val question get() = Question(session.id, plan.answers, track?.track?.id)
 }
 
 /** What [Session.plan] holds. */

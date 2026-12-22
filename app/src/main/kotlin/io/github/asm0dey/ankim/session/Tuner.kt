@@ -96,17 +96,13 @@ class TuneWorker(
     }
 }
 
-/** Looks once a day whether it is time to tune, while the phone is charging and nobody uses it. */
+/** Looks once a day whether it is time to tune, while the phone is charging. */
 fun scheduleTuning(context: Context) {
-    val whenUnused =
-        Constraints
-            .Builder()
-            .setRequiresCharging(true)
-            .setRequiresDeviceIdle(true)
-            .build()
+    // Not also idle, because some phones are never both.
+    val whileCharging = Constraints.Builder().setRequiresCharging(true).build()
     WorkManager.getInstance(context).enqueueUniquePeriodicWork(
         "tune",
         ExistingPeriodicWorkPolicy.KEEP,
-        PeriodicWorkRequestBuilder<TuneWorker>(Duration.ofDays(1)).setConstraints(whenUnused).build(),
+        PeriodicWorkRequestBuilder<TuneWorker>(Duration.ofDays(1)).setConstraints(whileCharging).build(),
     )
 }

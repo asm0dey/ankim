@@ -1,5 +1,6 @@
 package io.github.asm0dey.ankim.session
 
+import io.github.asm0dey.ankim.data.LastStart
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
 import io.kotest.core.spec.style.FunSpec
@@ -11,7 +12,7 @@ private fun load(
     secondsPerAnswer: Float = 12f,
     minutesPerDay: Float = 15f,
     dueCount: Int = 0,
-) = Load(secondsPerAnswer, minutesPerDay, dueCount, newToday = 0, grammarToday = 0)
+) = Load(secondsPerAnswer, minutesPerDay, dueCount, newToday = 0)
 
 private fun track(
     id: Int,
@@ -29,8 +30,17 @@ private fun new(
     id: Int,
     item: Int = id,
     front: String = "front $item",
-    isGrammar: Boolean = false,
-) = FreshTrack(track(id, item), front, isGrammar)
+    isFollowUp: Boolean = false,
+    deck: Long = 1,
+) = FreshTrack(track(id, item), deck, front, isFollowUp)
+
+private fun pickTracks(
+    due: List<DueTrack>,
+    fresh: List<FreshTrack>,
+    early: List<DueTrack>,
+    size: Int,
+    newLeft: Int,
+) = pickTracks(due, fresh, early, size, newLeft, ahead = 0, followUpFirst = false)
 
 private fun ids(tracks: List<Track>) = tracks.map { it.id.toInt() }
 
@@ -71,10 +81,47 @@ class SessionPlannerSpec :
             newItemLimit(load(minutesPerDay = 0f), target = 15) shouldBe 1
         }
 
-        test("grammar gets at most a third of the new items") {
-            grammarLimit(9) shouldBe 3
-            grammarLimit(8) shouldBe 2
-            grammarLimit(18) shouldBe 6
+        context("new items and follow-ups in a day") {
+            val newItems = List(20) { new(it) }
+            val followUps = List(20) { new(100 + it, isFollowUp = true) }
+
+            /** What is started in sessions of these sizes, one after the other. True for a follow-up. */
+            fun day(
+                limit: Int,
+                sizes: List<Int>,
+                followUpFirst: Boolean = false,
+                fresh: List<FreshTrack> = newItems + followUps,
+            ): List<Boolean> {
+                val started = mutableListOf<Track>()
+                for (size in sizes) {
+                    val ahead = started.sumOf { if (it.id < 100) 1L else -1L }.toInt()
+                    val left = fresh.filter { it.track !in started }
+                    started += pickTracks(emptyList(), left, emptyList(), size, limit - started.size, ahead, followUpFirst)
+                }
+                return started.map { it.id >= 100 }
+            }
+
+            test("alternate") {
+                day(5, listOf(20)) shouldBe listOf(false, true, false, true, false)
+                day(5, listOf(20), followUpFirst = true) shouldBe listOf(true, false, true, false, true)
+                day(1, listOf(20)) shouldBe listOf(false)
+                day(1, listOf(20), followUpFirst = true) shouldBe listOf(true)
+            }
+            test("don't depend on how the day is cut into sessions") {
+                for (sizes in listOf(listOf(5, 5), listOf(5, 2, 1, 1), listOf(8, 1), listOf(7, 2), List(9) { 1 })) {
+                    for (first in listOf(true, false)) day(9, sizes, first) shouldBe day(9, listOf(20), first)
+                }
+            }
+            test("take all places when the other has none") {
+                day(9, listOf(5, 5), fresh = newItems) shouldBe List(9) { false }
+                day(9, listOf(5, 5), fresh = followUps) shouldBe List(9) { true }
+                day(9, listOf(20), fresh = newItems + followUps.take(2)).count { it } shouldBe 2
+                day(9, listOf(20), fresh = newItems.take(2) + followUps).count { it } shouldBe 7
+            }
+            test("are made up for later in the day") {
+                ids(pickTracks(emptyList(), newItems + followUps, emptyList(), 20, newLeft = 5, ahead = 4, followUpFirst = false)) shouldBe
+                    listOf(100, 101, 102, 103, 0)
+            }
         }
 
         test("new items pause above two days' worth of reviews, and go on below one") {
@@ -89,55 +136,68 @@ class SessionPlannerSpec :
         context("picking tracks") {
             test("takes the best known due tracks first") {
                 val due = listOf(due(1, 0.2f), due(2, 0.8f), due(3, 0.5f))
-                ids(pickTracks(due, emptyList(), emptyList(), size = 2, newLeft = 9, grammarLeft = 3)) shouldContainExactly listOf(2, 3)
+                ids(pickTracks(due, emptyList(), emptyList(), size = 2, newLeft = 9)) shouldContainExactly listOf(2, 3)
             }
             test("keeps 5 places for new items") {
                 val due = List(30) { due(it, 0.9f - it / 100f) }
                 val new = List(30) { new(100 + it) }
-                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 9, grammarLeft = 3)) shouldBe
+                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 9)) shouldBe
                     (0 until 15) + (100 until 105)
-                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 2, grammarLeft = 3)) shouldBe (0 until 18) + (100 until 102)
+                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 2)) shouldBe (0 until 18) + (100 until 102)
             }
             test("keeps none when new items are paused or used up") {
                 val due = List(30) { due(it, 0.9f - it / 100f) }
                 for (newLeft in listOf(0, -3)) {
-                    ids(pickTracks(due, listOf(new(100)), emptyList(), size = 20, newLeft, grammarLeft = 0)) shouldBe (0 until 20).toList()
+                    ids(pickTracks(due, listOf(new(100)), emptyList(), size = 20, newLeft)) shouldBe (0 until 20).toList()
                 }
             }
             test("lets new items take the places that due ones leave free, up to the day's limit") {
                 val new = List(30) { new(100 + it) }
-                ids(pickTracks(listOf(due(1, 0.9f)), new, emptyList(), size = 20, newLeft = 9, grammarLeft = 3)) shouldBe
+                ids(pickTracks(listOf(due(1, 0.9f)), new, emptyList(), size = 20, newLeft = 9)) shouldBe
                     listOf(1) + (100 until 109)
             }
             test("gives kept places back when the new items can't use them") {
                 val due = List(30) { due(it, 0.9f - it / 100f) }
-                val new = List(5) { new(100 + it, isGrammar = true) }
-                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 9, grammarLeft = 1)) shouldBe
-                    (0 until 15) + 100 + (15 until 19)
-            }
-            test("takes no more grammar than allowed") {
-                val new = List(6) { new(it, isGrammar = it < 4) }
-                ids(pickTracks(emptyList(), new, emptyList(), size = 20, newLeft = 9, grammarLeft = 2)) shouldContainExactly
-                    listOf(0, 1, 4, 5)
+                // All but one belong to an item that is in the session already.
+                val new = List(5) { new(100 + it, item = maxOf(it, 1)) } + new(200)
+                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 9)) shouldBe
+                    (0 until 15) + 200 + (15 until 19)
             }
             test("never takes two tracks of one item, or two items with the same front") {
                 val due = listOf(due(1, 0.9f, item = 1), due(2, 0.8f, item = 1), due(3, 0.7f, item = 3, front = "front 1"))
                 val new = listOf(new(4, item = 1), new(5, item = 5, front = "front 1"), new(6))
-                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 9, grammarLeft = 3)) shouldContainExactly listOf(1, 6)
+                ids(pickTracks(due, new, emptyList(), size = 20, newLeft = 9)) shouldContainExactly listOf(1, 6)
             }
             test("fills what nothing due or new takes with the weakest early ones") {
                 val early = listOf(due(1, 0.99f), due(2, 0.91f), due(3, 0.95f))
-                ids(pickTracks(emptyList(), listOf(new(9)), early, size = 2, newLeft = 0, grammarLeft = 0)) shouldContainExactly
+                ids(pickTracks(emptyList(), listOf(new(9)), early, size = 2, newLeft = 0)) shouldContainExactly
                     listOf(2, 3)
-                ids(pickTracks(listOf(due(4, 0.5f)), listOf(new(9)), early, size = 3, newLeft = 9, grammarLeft = 3)) shouldContainExactly
+                ids(pickTracks(listOf(due(4, 0.5f)), listOf(new(9)), early, size = 3, newLeft = 9)) shouldContainExactly
                     listOf(4, 9, 2)
-                pickTracks(emptyList(), emptyList(), emptyList(), size = 20, newLeft = 9, grammarLeft = 3).shouldBeEmpty()
+                pickTracks(emptyList(), emptyList(), emptyList(), size = 20, newLeft = 9).shouldBeEmpty()
             }
         }
 
-        test("decks take turns with new items and with grammar, which gets every third place") {
-            val words = List(4) { new(10 + it) } + List(2) { new(20 + it, isGrammar = true) }
-            val gaps = List(2) { new(30 + it) }
-            inTurns(listOf(words, gaps)).map { it.track.id.toInt() } shouldContainExactly listOf(10, 30, 20, 11, 31, 21, 12, 13)
+        test("decks take turns with new items, the one that waited longest first") {
+            val fresh = List(3) { new(100 + it, deck = 1) } + List(2) { new(200 + it, deck = 2) } + List(2) { new(300 + it, deck = 3) }
+            val lastStarts =
+                listOf(
+                    LastStart(1, isFollowUp = false, at = 9),
+                    LastStart(2, isFollowUp = false, at = 5),
+                    LastStart(2, isFollowUp = true, at = 99),
+                )
+            inTurns(fresh, lastStarts).map { it.track.id.toInt() } shouldContainExactly listOf(300, 200, 100, 301, 201, 101, 102)
+        }
+        test("follow-ups go in the order in which they were queued, whatever their deck") {
+            val times = listOf(5L, 3L, 9L, 3L)
+            val fresh = times.mapIndexed { at, time -> FreshTrack(track(at).copy(queuedAt = time), at % 2L, "$at", isFollowUp = true) }
+            inTurns(fresh, emptyList()).map { it.track.id.toInt() } shouldContainExactly listOf(1, 3, 0, 2)
+        }
+        test("a day begins with whatever wasn't started for longer") {
+            val newItem = LastStart(1, isFollowUp = false, at = 5)
+            isFollowUpNext(emptyList()) shouldBe false
+            isFollowUpNext(listOf(newItem)) shouldBe true
+            isFollowUpNext(listOf(newItem, LastStart(2, isFollowUp = true, at = 4))) shouldBe true
+            isFollowUpNext(listOf(newItem, LastStart(2, isFollowUp = true, at = 4), LastStart(1, isFollowUp = true, at = 6))) shouldBe false
         }
     })

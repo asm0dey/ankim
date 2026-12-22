@@ -21,31 +21,32 @@ data class ItemText(
     val back: String,
 )
 
-/** A track with what planning has to know about its item. */
+/** A track with what a session has to know about its item. */
 data class StudyTrack(
     @Embedded val track: Track,
     val deckId: Long,
+    /** Of the deck. */
+    val language: String?,
     val front: String,
-    val itemKind: ItemKind,
+    /** Whether it is a further track of an item, which waits until the first one is known. */
+    val isFollowUp: Boolean,
     /** Empty unless the track asks for one of them. */
     val extras: List<Extra>,
 ) {
-    /** What a word teaches besides its meaning. The gap of a gap card is the card itself. */
-    val isGrammar
-        get() =
-            when (track.kind) {
-                TrackKind.RECALL, TrackKind.FIELD -> true
-                TrackKind.GAP -> itemKind == ItemKind.WORD
-                TrackKind.UNDERSTAND, TrackKind.PLAIN -> false
-            }
-
     /** An import can take away the extra that a track asks for. */
     val hasQuestion get() = track.kind != TrackKind.FIELD || extras.any { it.name == track.field }
 }
 
 data class Started(
-    val total: Int,
-    val grammar: Int,
+    val newItems: Int,
+    val followUps: Int,
+)
+
+/** When a deck last began a new item or a follow-up. */
+data class LastStart(
+    val deckId: Long,
+    val isFollowUp: Boolean,
+    val at: Long,
 )
 
 /** Both count tracks. [missed] are those that were wrong at least once. */
@@ -60,9 +61,12 @@ data class GivenAnswer(
     val rating: Rating,
 )
 
+/** Of a Track with its Item. The gap of a gap card is the card itself. */
+private const val IS_FOLLOW_UP = "(Track.kind IN ('RECALL', 'FIELD') OR (Track.kind = 'GAP' AND Item.kind = 'WORD'))"
+
 /** The tracks of enabled decks that weren't removed and whose item still has their gap. To be continued with AND. */
 private const val STUDY_TRACKS = """
-    SELECT Track.*, Item.deckId, Item.front, Item.kind AS itemKind,
+    SELECT Track.*, Item.deckId, Deck.language, Item.front, $IS_FOLLOW_UP AS isFollowUp,
         CASE Track.kind WHEN 'FIELD' THEN Item.extras ELSE '[]' END AS extras
     FROM Track
     JOIN Item ON Item.id = Track.itemId
@@ -130,20 +134,18 @@ abstract class AnkimDao {
         itemId: Long?,
     )
 
-    /** The decks that ever began a track, the one that did so longest ago first. */
     @Query(
         """
-        SELECT Item.deckId FROM Track JOIN Item ON Item.id = Track.itemId
-        WHERE Track.startedAt IS NOT NULL AND NOT Track.imported
-        GROUP BY Item.deckId ORDER BY max(Track.startedAt)
+        SELECT Item.deckId, $IS_FOLLOW_UP AS isFollowUp, max(Track.startedAt) AS at
+        FROM Track JOIN Item ON Item.id = Track.itemId
+        WHERE Track.startedAt < :before AND NOT Track.imported GROUP BY Item.deckId, isFollowUp
         """,
     )
-    abstract suspend fun decksByLastStart(): List<Long>
+    abstract suspend fun lastStarts(before: Long = Long.MAX_VALUE): List<LastStart>
 
     @Query(
         """
-        SELECT count(*) AS total,
-            coalesce(sum(Track.kind IN ('RECALL', 'FIELD') OR (Track.kind = 'GAP' AND Item.kind = 'WORD')), 0) AS grammar
+        SELECT coalesce(sum(NOT $IS_FOLLOW_UP), 0) AS newItems, coalesce(sum($IS_FOLLOW_UP), 0) AS followUps
         FROM Track JOIN Item ON Item.id = Track.itemId
         WHERE Track.startedAt >= :since AND NOT Track.imported
         """,

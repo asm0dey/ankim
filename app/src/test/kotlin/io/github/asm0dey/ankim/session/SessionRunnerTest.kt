@@ -6,6 +6,7 @@ import io.github.asm0dey.ankim.data.Gap
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Review
+import io.github.asm0dey.ankim.data.Started
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
 import io.github.asm0dey.ankim.fsrs.Fsrs
@@ -376,11 +377,9 @@ class SessionRunnerTest {
 
             val asked = runner.finishAll(runner.startOrResume(Mode.PRACTICE))
 
-            // A third of 18. The other words are reviewed early.
-            asked.take(6).map { it.id } shouldContainExactly words.take(6).map { it.id }
-            asked shouldHaveSize 10
-            dao.startedSince(0).run { total to grammar } shouldBe (6 to 6)
-            words.take(6).forEach { word -> dao.tracks(word.id).count { it.startedAt != null } shouldBe 2 }
+            asked.map { it.id } shouldContainExactlyInAnyOrder words.map { it.id }
+            dao.startedSince(0) shouldBe Started(newItems = 0, followUps = 10)
+            words.forEach { word -> dao.tracks(word.id).count { it.startedAt != null } shouldBe 2 }
             runner.finish()
 
             clock.pass(Duration.ofDays(1))
@@ -400,18 +399,121 @@ class SessionRunnerTest {
             val first = runner.finishAll(runner.startOrResume(Mode.PRACTICE))
 
             first.map { it.id } shouldContainExactlyInAnyOrder (words.take(5) + gaps.take(4)).map { it.id }
-            dao.startedSince(0).run { total to grammar } shouldBe (9 to 0)
+            dao.startedSince(0) shouldBe Started(newItems = 9, followUps = 0)
 
             // Hardly anything was studied since, so the limit is 1.
             val new =
                 List(4) { day ->
                     clock.now = Instant.parse("2026-03-20T18:00:00Z") + Duration.ofDays(day.toLong())
-                    val before = dao.startedSince(0).total
-                    runner.finishAll(runner.startOrResume(Mode.PRACTICE)).also { dao.startedSince(0).total shouldBeLessThan before + 3 }
+                    val before = dao.startedSince(0).newItems
+                    runner.finishAll(runner.startOrResume(Mode.PRACTICE)).also { dao.startedSince(0).newItems shouldBeLessThan before + 3 }
                     runner.finish()
-                    dao.decksByLastStart().last()
+                    dao.lastStarts().maxBy { it.at }.deckId
                 }
             new.toSet() shouldBe setOf(big, small)
+        }
+
+    /** Words whose other tracks wait, new words, and enough reviews to leave only 5 places for them in a session. */
+    private suspend fun everythingWaits(vararg decks: Long) {
+        val extras = listOf(Extra("Article", "das", articles))
+        for (deck in decks) {
+            repeat(20) { at ->
+                study.word(deck, "das Alte$deck-$at", at, extras) { track ->
+                    if (track.kind == TrackKind.UNDERSTAND) track.studied(late = -50).copy(imported = true) else track
+                }
+            }
+            repeat(20) { study.word(deck, "das Neue$deck-$it", 100 + it, extras) }
+        }
+        repeat(60) { at ->
+            study.word(decks.first(), "das Schwache$at", 200 + at, extras) { track ->
+                if (track.kind == TrackKind.UNDERSTAND) track.studied(s90 = 1f).copy(imported = true) else track
+            }
+        }
+    }
+
+    @Test
+    fun `new items and follow-ups share the day, also when a session has only 1 or 2 places left`() =
+        runBlocking<Unit> {
+            everythingWaits(study.deck("A"))
+            val runner = study.runner()
+            // The limits are 6, 7 and 9.
+            val days =
+                listOf(10, 12, 15).map { minutes ->
+                    study.settings.setDailyMinutes(minutes)
+                    val dayStart = now
+                    // Every day begins with 60 reviews.
+                    study.db.openHelper.writableDatabase
+                        .execSQL("UPDATE Track SET dueAt = 1 WHERE imported AND itemId IN (SELECT id FROM Item WHERE position >= 200)")
+                    val sessions =
+                        List(3) {
+                            val start = now
+                            runner.finishAll(runner.startOrResume(Mode.PRACTICE))
+                            runner.finish()
+                            dao.startedSince(start).run { newItems + followUps }
+                        }
+                    (sessions to dao.startedSince(dayStart)).also { clock.now = Instant.ofEpochMilli(dayStart + DAY) }
+                }
+
+            days[0] shouldBe (listOf(5, 1, 0) to Started(3, 3))
+            // Each day begins with what waited longer.
+            days[1] shouldBe (listOf(5, 2, 0) to Started(4, 3))
+            days[2] shouldBe (listOf(5, 4, 0) to Started(4, 5))
+        }
+
+    @Test
+    fun `with one new track a day new items and follow-ups alternate, and so do decks`() =
+        runBlocking<Unit> {
+            val decks = listOf(study.deck("A"), study.deck("B"))
+            everythingWaits(*decks.toLongArray())
+            // The user began long ago and has hardly studied since.
+            val track = dao.dueTracks(now).first().track
+            dao.recordAnswer(Review(trackId = track.id, at = now - 40 * DAY, rating = GOOD, durationMs = 1, sessionId = 1), track)
+            // Reviews would pause new tracks.
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Track SET dueAt = ${now + 90 * DAY} WHERE dueAt IS NOT NULL")
+            val runner = study.runner()
+
+            val days =
+                List(8) {
+                    val dayStart = now
+                    var state = runner.startOrResume(Mode.PRACTICE)
+                    while (state.exercise != null) state = runner.answer(GOOD, 1)
+                    runner.finish()
+                    clock.now = Instant.ofEpochMilli(dayStart + DAY)
+                    val lastNewItem =
+                        dao
+                            .lastStarts()
+                            .filter { !it.isFollowUp }
+                            .maxByOrNull { it.at }
+                            ?.deckId
+                    dao.startedSince(dayStart) to lastNewItem
+                }
+
+            days.map { it.first } shouldBe List(4) { listOf(Started(1, 0), Started(0, 1)) }.flatten()
+            days.map { it.second } shouldBe List(2) { listOf(decks[0], decks[0], decks[1], decks[1]) }.flatten()
+        }
+
+    @Test
+    fun `whether a word can be read aloud depends on the language of its deck`() =
+        runBlocking<Unit> {
+            for (language in listOf("es", "fi", null)) {
+                study.words(study.deck("Deck $language", language), 5) { if (it.kind == TrackKind.UNDERSTAND) it.studied() else it }
+            }
+            // The same words in every deck, so each session has 5 of them.
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Item SET front = front || ' ' || deckId")
+            study.settings.setNewItemsPaused(true)
+            val runner = study.runner { it == "es" }
+            var state = runner.startOrResume(Mode.PRACTICE)
+            val said = mutableSetOf<Pair<Long, Boolean>>()
+            while (state.exercise != null) {
+                val exercise = state.exercise
+                if (exercise is Exercise.Pick && exercise.prompt == state.item?.front) {
+                    said += state.item.shouldNotBeNull().deckId to exercise.sayFirst
+                }
+                state = runner.right()
+            }
+            said shouldContainExactlyInAnyOrder listOf(1L to true, 2L to false, 3L to false)
         }
 
     @Test
@@ -478,7 +580,7 @@ class SessionRunnerTest {
             state.total shouldBe 20
             study.settings.newItemsPaused.first() shouldBe true
             runner.finishAll(state)
-            dao.startedSince(now - DAY).total shouldBe 0
+            dao.startedSince(now - DAY) shouldBe Started(0, 0)
         }
 
     @Test
@@ -497,7 +599,7 @@ class SessionRunnerTest {
                 val dayStart = now
                 runner.finishAll(runner.startOrResume(Mode.PRACTICE)) { if (random.nextInt(10) == 0) AGAIN else GOOD }
                 runner.finish()
-                new += dao.startedSince(dayStart).total
+                new += dao.startedSince(dayStart).run { newItems + followUps }
                 clock.now = Instant.ofEpochMilli(dayStart + DAY)
             }
 

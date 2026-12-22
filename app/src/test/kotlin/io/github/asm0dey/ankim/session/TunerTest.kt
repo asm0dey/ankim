@@ -198,7 +198,7 @@ class TunerTest {
     private fun emptyListOfCards() = listOf(listOf(DatedReview(0, 3)))
 
     @Test
-    fun `the job runs the tuner, only while charging and unused`() =
+    fun `the job runs the tuner, only while charging`() =
         runBlocking<Unit> {
             answers()
             val context = RuntimeEnvironment.getApplication()
@@ -223,6 +223,6 @@ class TunerTest {
                     .first()
                     .single()
             info.constraints.requiresCharging() shouldBe true
-            info.constraints.requiresDeviceIdle() shouldBe true
+            info.constraints.requiresDeviceIdle() shouldBe false
         }
 }
