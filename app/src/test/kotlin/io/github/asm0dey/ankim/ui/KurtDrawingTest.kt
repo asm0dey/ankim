@@ -2,12 +2,16 @@ package io.github.asm0dey.ankim.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.kurt.Growth
@@ -26,6 +31,8 @@ import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.KurtToday
 import io.github.asm0dey.ankim.kurt.Mood
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
+import io.kotest.matchers.floats.shouldBeGreaterThan
+import io.kotest.matchers.floats.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import org.junit.Rule
@@ -212,6 +219,31 @@ class KurtDrawingTest {
         compose.onNodeWithContentDescription("Kurt at his full length, with 285 marks, one for each week").assertExists()
         compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("Close").assertDoesNotExist()
+    }
+
+    @Test
+    fun `his full length starts at his head, whichever way the language is written`() {
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                AnkimTheme { KurtScene(kurt(2000), Modifier.width(312.dp)) }
+            }
+        }
+        compose.onNodeWithContentDescription("Kurt, 2000 days long, 285 stripes").performClick()
+        val strip = compose.onNodeWithContentDescription("Kurt at his full length", substring = true).fetchSemanticsNode()
+        // The right end of the drawing, where his head is, is the end that can be seen.
+        strip.positionInWindow.x shouldBeLessThan 0f
+    }
+
+    @Test
+    fun `the scene is lighter along the top and darker along the bottom`() {
+        show(kurt(13))
+        val picture = picture()
+        val x = picture.width / 4
+
+        fun light(y: Int) = Color(picture.getPixel(x, y)).luminance()
+        val scene = picture.height - 6 - 4
+        light(6) shouldBeGreaterThan light(24)
+        light(scene - 2) shouldBeLessThan light(scene - 18)
     }
 
     @Test

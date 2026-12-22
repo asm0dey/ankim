@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -129,6 +133,11 @@ fun KurtScene(
             .clip(RoundedCornerShape(24.dp))
             .drawBehind {
                 drawRect(if (frozen) colors.frost else colors.sky)
+                // Both end where the texts and Kurt begin.
+                val top = 12.dp.toPx()
+                val bottom = size.height - 14.dp.toPx()
+                drawRect(Brush.verticalGradient(listOf(colors.skyShine, colors.skyShine.copy(alpha = 0f)), endY = top))
+                drawRect(Brush.verticalGradient(listOf(colors.skyShade.copy(alpha = 0f), colors.skyShade), startY = bottom))
                 if (frozen) drawIcicles()
             }.padding(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -227,38 +236,40 @@ private fun FullLength(
                 color = scheme.onSurface,
                 style = MaterialTheme.typography.headlineSmall,
             )
-            // Starts at his head, where the newest stripe is.
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .drawBehind {
-                        drawRect(colors.sky)
-                        drawRect(colors.skyShadow, Offset(0f, (150 * TRUE_SCALE).dp.toPx()))
-                    }.horizontalScroll(rememberScrollState(Int.MAX_VALUE)),
-            ) {
-                Canvas(
+            // Starts at his head, where the newest stripe is. He looks to the right in every language.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Column(
                     Modifier
-                        .size(((body + 130) * TRUE_SCALE).dp, (170 * TRUE_SCALE).dp + labelHeight)
-                        .semantics { contentDescription = description },
+                        .fillMaxWidth()
+                        .drawBehind {
+                            drawRect(colors.sky)
+                            drawRect(colors.skyShadow, Offset(0f, (150 * TRUE_SCALE).dp.toPx()))
+                        }.horizontalScroll(rememberScrollState(Int.MAX_VALUE)),
                 ) {
-                    val unit = TRUE_SCALE.dp.toPx()
-                    val left = NECK - body
-                    // Kurt's units start at his tail here, 46 of them before his body.
-                    withTransform({
-                        scale(unit, unit, Offset.Zero)
-                        translate(46 - left, 0f)
-                    }) {
-                        drawBody(left, sad = false)
-                        drawTrueSweater(left, kurt.length)
-                        drawHead(kurtShape(kurt.length).yearBadges, sad = false)
-                    }
-                    for (week in 1..kurt.stripes) {
-                        val x = (46 + 4 + week * WEEK * DAY - STRIPE / 2) * unit
-                        val long = week % 5 == 0
-                        drawLine(colors.onSky, Offset(x, 154 * unit), Offset(x, (if (long) 166 else 160) * unit), 1.5.dp.toPx())
-                        if (long) {
-                            val label = measurer.measure("$week", labels)
-                            drawText(label, topLeft = Offset(x - label.size.width / 2, 167 * unit))
+                    Canvas(
+                        Modifier
+                            .size(((body + 130) * TRUE_SCALE).dp, (170 * TRUE_SCALE).dp + labelHeight)
+                            .semantics { contentDescription = description },
+                    ) {
+                        val unit = TRUE_SCALE.dp.toPx()
+                        val left = NECK - body
+                        // Kurt's units start at his tail here, 46 of them before his body.
+                        withTransform({
+                            scale(unit, unit, Offset.Zero)
+                            translate(46 - left, 0f)
+                        }) {
+                            drawBody(left, sad = false)
+                            drawTrueSweater(left, kurt.length)
+                            drawHead(kurtShape(kurt.length).yearBadges, sad = false)
+                        }
+                        for (week in 1..kurt.stripes) {
+                            val x = (46 + 4 + week * WEEK * DAY - STRIPE / 2) * unit
+                            val long = week % 5 == 0
+                            drawLine(colors.onSky, Offset(x, 154 * unit), Offset(x, (if (long) 166 else 160) * unit), 1.5.dp.toPx())
+                            if (long) {
+                                val label = measurer.measure("$week", labels)
+                                drawText(label, topLeft = Offset(x - label.size.width / 2, 167 * unit))
+                            }
                         }
                     }
                 }
@@ -456,7 +467,7 @@ private fun DrawScope.drawIce(bodyLeft: Float) {
     for ((centre, size) in flakes) drawFlake(centre, size, if (beside) FLAKE else Color.White)
 }
 
-private fun DrawScope.drawFlake(
+internal fun DrawScope.drawFlake(
     centre: Offset,
     size: Float,
     color: Color,

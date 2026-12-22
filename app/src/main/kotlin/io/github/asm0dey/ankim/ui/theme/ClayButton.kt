@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -46,13 +47,14 @@ fun Modifier.clay(
         drawRoundRect(Brush.verticalGradient(listOf(shine, shine.copy(alpha = 0f)), endY = 8.dp.toPx()), cornerRadius = radius)
     }
 
-/** The app's button. The one main action of a screen is [primary]. */
+/** The app's button. The one main action of a screen is [primary]. [textColor] is for the values of a choice field. */
 @Composable
 fun ClayButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
+    textColor: Color = Color.Unspecified,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = AnkimTheme.colors
@@ -77,7 +79,7 @@ fun ClayButton(
     ) {
         Text(
             text,
-            color = if (primary) scheme.onPrimary else scheme.onSurface,
+            color = textColor.takeOrElse { if (primary) scheme.onPrimary else scheme.onSurface },
             style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center,
         )

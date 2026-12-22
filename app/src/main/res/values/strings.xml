@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Ankim</string>
     <string name="close">Close</string>
 
@@ -26,4 +26,99 @@
         <item quantity="one">day long</item>
         <item quantity="other">days long</item>
     </plurals>
+
+    <!-- Home. Kurt speaks. -->
+    <string name="home_practice">Practice, 4 min</string>
+    <string name="home_practice_other">Practice</string>
+    <string name="home_flip">Flip cards</string>
+    <string name="home_continue_practice">Continue practicing</string>
+    <string name="home_continue_flip">Continue flipping</string>
+    <string name="home_add_deck">Add your first deck</string>
+    <plurals name="days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <string name="best_streak">Best: %d</string>
+    <plurals name="streak">
+        <item quantity="one">%d day in a row</item>
+        <item quantity="other">%d days in a row</item>
+    </plurals>
+    <plurals name="cubes">
+        <item quantity="one">%d ice cube</item>
+        <item quantity="other">%d ice cubes</item>
+    </plurals>
+    <string name="says_no_deck">Hi, I\'m Kurt! Give me a deck, and I grow with every day you study.</string>
+    <string name="says_new">Hi, I\'m Kurt! I\'m very short. Four minutes with me and I grow by a day.</string>
+    <string name="says_grow">I\'m %s. Four minutes and I grow by a day.</string>
+    <string name="says_stripe">I\'m %s. Four minutes and I earn my next stripe.</string>
+    <string name="says_studied">I\'m %s. See you tomorrow!</string>
+    <plurals name="says_frozen">
+        <item quantity="one">Brrr! Your ice cube kept me at %s. Study with me and I thaw.</item>
+        <item quantity="other">Brrr! Your ice cubes kept me at %s. Study with me and I thaw.</item>
+    </plurals>
+    <string name="says_lost_stripe">There you are! I only lost one stripe. We can knit it back.</string>
+    <string name="says_missed_you">There you are! I missed you. Let\'s grow again.</string>
+
+    <!-- A session. %s is the name of a deck's field. -->
+    <string name="pick_meaning">Pick the meaning</string>
+    <string name="pick_word">Pick the word</string>
+    <string name="pick_field">Pick the %s</string>
+    <string name="type_word">Type the word</string>
+    <string name="type_field">Type the %s</string>
+    <string name="fill_gap">Fill the gap</string>
+    <string name="hear">What do you hear?</string>
+    <string name="know_it">Do you know it?</string>
+    <string name="know_field">Do you know the %s?</string>
+    <string name="close_session">Close the session</string>
+    <string name="to_flip">Flip</string>
+    <string name="to_practice">Practice</string>
+    <string name="to_flip_long">Change to flipping cards</string>
+    <string name="to_practice_long">Change to practice</string>
+    <string name="i_know_this">I know this</string>
+    <string name="known">See you in two months</string>
+    <string name="show_rule">Show the rule</string>
+    <string name="play_word">Play the word</string>
+    <string name="cant_listen">Can\'t listen now</string>
+    <string name="listen">Listen</string>
+    <string name="your_answer">Your answer</string>
+    <string name="your_answer_from">Your answer, from %s</string>
+    <string name="gap">gap</string>
+    <string name="check">Check</string>
+    <string name="dont_know">I don\'t know</string>
+    <string name="right">Right!</string>
+    <string name="wrong">Not quite. It\'s \"%s\".</string>
+    <string name="spelling">Mind the spelling: %s</string>
+    <string name="again_soon">You\'ll see it again in a moment.</string>
+    <string name="continue_session">Continue</string>
+    <string name="exercise_wrong">This exercise is wrong</string>
+    <string name="exercise_removed">Removed. You won\'t see it again.</string>
+    <string name="tap_to_flip">Tap the card to flip it</string>
+    <string name="flip_card">flip it</string>
+    <string name="swipe_to_rate">You can also swipe: left if you forgot, right if you knew it</string>
+    <string name="forgot">Forgot</string>
+    <string name="knew_it">Knew it</string>
+    <string name="nothing_to_study">Nothing to study right now</string>
+    <string name="nothing_to_study_more">Every card is resting. Kurt is off for a nap, too.</string>
+    <string name="back_home">Back to Kurt</string>
+
+    <!-- The end of a session -->
+    <string name="end_grew">Kurt grew!</string>
+    <string name="end_grew_stripe">Kurt grew, and earned a stripe!</string>
+    <string name="end_thawed">Kurt thawed, and grew!</string>
+    <string name="end_thawed_stripe">Kurt thawed, and earned a stripe!</string>
+    <string name="end_bonus">Bonus session done</string>
+    <string name="end_cube">You won an ice cube! It covers one missed day.</string>
+    <string name="end_safe">Kurt is safe for today.</string>
+    <string name="end_none_missed" tools:ignore="PluralsCandidate">%d answered, none missed</string>
+    <string name="end_missed" tools:ignore="PluralsCandidate">%1$d answered, %2$d needed a second try</string>
+    <string name="end_plan_done">That was all of today\'s plan.</string>
+    <plurals name="end_plan_left">
+        <item quantity="one">%d more session fits in today\'s plan, if you like.</item>
+        <item quantity="other">%d more sessions fit in today\'s plan, if you like.</item>
+    </plurals>
+    <string name="end_done">Done for today</string>
+    <string name="end_more">One more session</string>
+
+    <string name="import_later">Adding decks comes next. Kurt can hardly wait.</string>
 </resources>
+

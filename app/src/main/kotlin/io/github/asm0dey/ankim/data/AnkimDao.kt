@@ -110,6 +110,10 @@ abstract class AnkimDao {
     @Query("SELECT * FROM Track WHERE itemId = :itemId ORDER BY id")
     abstract suspend fun tracks(itemId: Long): List<Track>
 
+    /** Takes it out of study for good, also when the deck is imported again. */
+    @Query("UPDATE Track SET removed = 1 WHERE id = :id")
+    abstract suspend fun removeTrack(id: Long)
+
     /** Studied tracks whose time has come. */
     @Query("$STUDY_TRACKS AND Track.dueAt <= :now")
     abstract suspend fun dueTracks(now: Long): List<StudyTrack>
@@ -329,6 +333,9 @@ abstract class AnkimDao {
 
     @Query("SELECT * FROM Review WHERE trackId = :trackId ORDER BY at, id")
     abstract suspend fun reviews(trackId: Long): List<Review>
+
+    @Query("SELECT EXISTS (SELECT 1 FROM Deck)")
+    abstract suspend fun hasDeck(): Boolean
 
     // For imports. Lists of ids must stay under 1000, the limit of older SQLite versions.
 

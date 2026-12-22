@@ -122,6 +122,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.serialization.protobuf)
     // The AAR has the native library for Android, the plain JAR has it for this computer.
     implementation(variantOf(libs.zstd.jni) { artifactType("aar") })

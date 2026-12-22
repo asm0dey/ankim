@@ -43,7 +43,10 @@ data class Growth(
     val grew: Boolean,
     val newStripe: Boolean,
     val cubeWon: Boolean,
-)
+) {
+    /** Whether ice cubes had saved him. Without enough of them the days in a row start again from 0. */
+    val thawed get() = grew && before.streak > 0 && before.lastDay?.plusDays(1) != after.lastDay
+}
 
 /** Only the first session of a study day grows Kurt. The result's [Growth.after] is what gets saved. */
 fun Kurt.finishSession(today: LocalDate): Growth {

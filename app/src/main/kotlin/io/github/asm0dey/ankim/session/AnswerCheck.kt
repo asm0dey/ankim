@@ -232,7 +232,7 @@ private fun isSentence(text: String): Boolean {
 }
 
 /** "amigo|amiga" is two forms of a word, "ab|biegen" is one word with a mark inside. */
-private fun formsOfWords(text: String): List<String> {
+internal fun formsOfWords(text: String): List<String> {
     if ('|' !in text) return listOf(text.trim())
     val words =
         text.trim().split(whitespace).map { word ->

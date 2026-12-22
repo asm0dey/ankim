@@ -55,6 +55,8 @@ data class SessionState(
     val canKnow: Boolean,
     /** Whether the session is over and something was studied or known: it is time for [SessionRunner.finish]. */
     val canFinish: Boolean,
+    /** What the [exercise] asks for, with the language of its deck. */
+    val track: StudyTrack? = null,
 )
 
 /** [answered] and [missed] count tracks. [missed] are those that were wrong at least once. */
@@ -319,7 +321,8 @@ class SessionRunner(
                 }
             }
         shown = current.question
-        return SessionState(exercise, item, plan.done, plan.total, current.canKnow, canFinish = plan.left.isEmpty() && plan.isStudied)
+        val canFinish = plan.left.isEmpty() && plan.isStudied
+        return SessionState(exercise, item, plan.done, plan.total, current.canKnow, canFinish, next)
     }
 }
 

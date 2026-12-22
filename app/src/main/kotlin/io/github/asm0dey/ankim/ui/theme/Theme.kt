@@ -11,9 +11,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
@@ -32,6 +30,9 @@ data class AnkimColors(
     val frost: Color,
     val onSky: Color,
     val skyShadow: Color,
+    /** The light along the top of the scene, and the shade along the bottom. */
+    val skyShine: Color,
+    val skyShade: Color,
     /** The values of a choice field, in the order of its options. Later options get [neutralChoice]. */
     val choices: List<Color>,
     val neutralChoice: Color,
@@ -125,6 +126,8 @@ internal val LightColors =
         frost = Color(0xFFDDF3FF),
         onSky = Color(0xFF312E81),
         skyShadow = Color(0xFF7FBDEB),
+        skyShine = Color.White.copy(alpha = 0.55f),
+        skyShade = Color(0xFF312E81).copy(alpha = 0.18f),
         choices = listOf(Color(0xFF1D4ED8), Color(0xFFB91C1C), Color(0xFF166534)),
         neutralChoice = Color(0xFF475569),
     )
@@ -138,6 +141,8 @@ internal val DarkColors =
         frost = Color(0xFF2B5C80),
         onSky = Color.White,
         skyShadow = Color(0xFF274A7A),
+        skyShine = Color.White.copy(alpha = 0.22f),
+        skyShade = Color(0xFF100E26).copy(alpha = 0.4f),
         choices = listOf(Color(0xFF93C5FD), Color(0xFFFCA5A5), Color(0xFF86EFAC)),
         neutralChoice = Color(0xFFCBD5E1),
     )

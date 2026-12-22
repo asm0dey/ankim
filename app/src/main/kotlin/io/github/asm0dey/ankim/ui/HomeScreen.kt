@@ -1,0 +1,195 @@
+package io.github.asm0dey.ankim.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import io.github.asm0dey.ankim.R
+import io.github.asm0dey.ankim.data.AnkimDao
+import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.kurt.Kurt
+import io.github.asm0dey.ankim.kurt.KurtToday
+import io.github.asm0dey.ankim.kurt.Mood
+import io.github.asm0dey.ankim.kurt.seenOn
+import io.github.asm0dey.ankim.kurt.studyDay
+import io.github.asm0dey.ankim.ui.theme.AnkimTheme
+import io.github.asm0dey.ankim.ui.theme.ClayButton
+import io.github.asm0dey.ankim.ui.theme.clay
+import java.time.Clock
+
+data class Home(
+    val today: KurtToday,
+    /** Kurt as he was after the last session. */
+    val last: Kurt,
+    val hasDeck: Boolean,
+    /** Of a session that was left in the middle today. */
+    val left: Mode?,
+)
+
+class HomeViewModel(
+    private val dao: AnkimDao,
+    private val clock: Clock,
+) : ViewModel() {
+    var home by mutableStateOf<Home?>(null)
+        private set
+
+    suspend fun load() {
+        val today = studyDay(clock.instant(), clock.zone)
+        val kurt = dao.kurt()?.toKurt() ?: Kurt()
+        val left = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() && dao.score(it.id).answered > 0 }
+        home = Home(kurt.seenOn(today), kurt, dao.hasDeck(), left?.mode)
+    }
+}
+
+@Composable
+fun HomeScreen(
+    home: Home,
+    onStudy: (Mode) -> Unit,
+    onAddDeck: () -> Unit,
+) {
+    val kurt = home.today.kurt
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Note(home)
+            KurtScene(home.today)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (kurt.streak > 0) Chip { ChipText(pluralStringResource(R.plurals.streak, kurt.streak, kurt.streak)) }
+                if (kurt.bestStreak > 0) Chip { ChipText(stringResource(R.string.best_streak, kurt.bestStreak)) }
+                if (home.hasDeck) {
+                    Chip {
+                        IceCube(Modifier.size(24.dp))
+                        ChipText(pluralStringResource(R.plurals.cubes, kurt.cubes, kurt.cubes))
+                    }
+                }
+            }
+        }
+        if (home.hasDeck) {
+            val main = home.left ?: Mode.PRACTICE
+            ClayButton(stringResource(mainLabel(home.left)), { onStudy(main) }, Modifier.fillMaxWidth(), primary = true)
+            if (main == Mode.PRACTICE) {
+                ClayButton(stringResource(R.string.home_flip), { onStudy(Mode.FLIP) }, Modifier.fillMaxWidth())
+            } else {
+                ClayButton(stringResource(R.string.home_practice_other), { onStudy(Mode.PRACTICE) }, Modifier.fillMaxWidth())
+            }
+        } else {
+            ClayButton(stringResource(R.string.home_add_deck), onAddDeck, Modifier.fillMaxWidth(), primary = true)
+        }
+    }
+}
+
+private fun mainLabel(left: Mode?) =
+    when (left) {
+        null -> R.string.home_practice
+        Mode.PRACTICE -> R.string.home_continue_practice
+        Mode.FLIP -> R.string.home_continue_flip
+    }
+
+@Composable
+private fun Note(home: Home) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clay(scheme.surface, AnkimTheme.colors.edge, depth = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text(stringResource(R.string.kurt), color = scheme.onSurface, style = MaterialTheme.typography.titleMedium)
+        Text(says(home), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun says(home: Home): String {
+    val kurt = home.today.kurt
+    val length = pluralStringResource(R.plurals.kurt_days_long, kurt.length, kurt.length)
+    return when {
+        !home.hasDeck -> {
+            stringResource(R.string.says_no_deck)
+        }
+
+        home.today.studiedToday -> {
+            stringResource(R.string.says_studied, length)
+        }
+
+        else -> {
+            when (home.today.mood) {
+                Mood.NEW -> {
+                    stringResource(R.string.says_new)
+                }
+
+                Mood.FROZEN -> {
+                    val days = pluralStringResource(R.plurals.days, kurt.length, kurt.length)
+                    pluralStringResource(R.plurals.says_frozen, home.last.cubes - kurt.cubes, days)
+                }
+
+                Mood.SAD -> {
+                    stringResource(if (home.last.stripes > 0) R.string.says_lost_stripe else R.string.says_missed_you)
+                }
+
+                Mood.HAPPY -> {
+                    val earnsStripe = kurt.copy(length = kurt.length + 1).stripes > kurt.stripes
+                    stringResource(if (earnsStripe) R.string.says_stripe else R.string.says_grow, length)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(content: @Composable RowScope.() -> Unit) =
+    Row(
+        Modifier
+            .clay(MaterialTheme.colorScheme.surface, AnkimTheme.colors.edge, corner = 16.dp, depth = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+
+@Composable
+private fun ChipText(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
+
+/** Only decoration: always beside its name. */
+@Composable
+internal fun IceCube(modifier: Modifier = Modifier) =
+    Canvas(modifier) {
+        scale(size.width / 48, Offset.Zero) {
+            drawRoundRect(Color(0xFF7CC8F5), Offset(3f, 3f), Size(42f, 42f), CornerRadius(9f))
+            drawRoundRect(Color(0xFF2F86BF), Offset(3f, 3f), Size(42f, 42f), CornerRadius(9f), Stroke(2.5f))
+            drawLine(Color.White, Offset(9f, 14f), Offset(15f, 9f), 3f, StrokeCap.Round)
+            drawFlake(Offset(24f, 25f), 1.1f, Color.White)
+        }
+    }

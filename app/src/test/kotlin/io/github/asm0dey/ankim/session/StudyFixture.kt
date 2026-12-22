@@ -70,7 +70,7 @@ class StudyFixture : ExternalResource() {
         language: String? = null,
     ): Long = dao.insertDeck(Deck(name = name, enabled = true, language = language))
 
-    private suspend fun add(
+    suspend fun add(
         item: Item,
         tracks: List<Track>,
     ): Item {

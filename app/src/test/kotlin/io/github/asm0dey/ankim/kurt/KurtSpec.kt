@@ -57,6 +57,13 @@ class KurtSpec :
             g.before shouldBe kurt(13, cubes = 0)
             g.after shouldBe Kurt(14, 6, 9, 1, after(1))
         }
+        test("only a Kurt that cubes had saved is thawed by a session") {
+            kurt(13, cubes = 1).finishSession(after(1)).thawed shouldBe true
+            kurt(13, cubes = 1).finishSession(after(0)).thawed shouldBe false
+            kurt(13, cubes = 1).finishSession(after(2)).thawed shouldBe false
+            kurt(13).finishSession(d).thawed shouldBe false
+            Kurt().finishSession(d).thawed shouldBe false
+        }
         test("too few cubes are not spent, and cost one stripe and the streak") {
             kurt(13, cubes = 1).seenOn(after(2)) shouldBe
                 KurtToday(kurt(6, cubes = 1, streak = 0), Mood.SAD, studiedToday = false)
