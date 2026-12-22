@@ -7,6 +7,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -75,6 +76,7 @@ import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.floats.shouldBeGreaterThan
 import io.kotest.matchers.floats.shouldBeLessThan
 import io.kotest.matchers.ints.shouldBeGreaterThan
+import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -739,7 +741,7 @@ class SessionScreenTest {
         data { gap(fight) }
         start(Mode.FLIP)
         await("Ich sehe (gap, hint: der) Kampf.")
-        gapToFlip(fight, Color.Red).text shouldBe "Ich sehe […\u00A0(der)] Kampf."
+        gapToFlip(fight, Color.Red).text shouldBe "Ich sehe […\u00A0(\u2068der\u2069)] Kampf."
         tap("Ich sehe (gap, hint: der) Kampf.")
         await("Ich sehe den Kampf.")
     }
@@ -806,6 +808,29 @@ class SessionScreenTest {
         tap("Check")
         await("Right!")
         direction("أنا أسكن في بيت.") shouldBe ResolvedTextDirection.Rtl
+    }
+
+    @Test
+    fun `a hint in another script doesn't turn a sentence that starts with the gap`() {
+        val sentences =
+            listOf(
+                Gap("[…] كبير.", "بيت", "house", null, null) to ResolvedTextDirection.Rtl,
+                Gap("[…] ist groß.", "Das Haus", "بيت", null, null) to ResolvedTextDirection.Ltr,
+            )
+        val directions = mutableMapOf<Gap, ResolvedTextDirection>()
+        compose.setContent {
+            AnkimTheme {
+                for ((gap) in sentences) {
+                    Text(
+                        gapToFlip(gap, Color.Red),
+                        style = MaterialTheme.typography.headlineMedium,
+                        onTextLayout = { directions[gap] = it.getParagraphDirection(0) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        directions shouldBe sentences.toMap()
     }
 
     @Test
@@ -922,6 +947,32 @@ class SessionScreenTest {
         tap("der")
         await("Right!")
         shown()?.size shouldBe IntSize(40, 60)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a small picture has a dp for each of its pixels on a sharp screen`() {
+        data { dog(image = picture(40, 60)) }
+        start()
+        tap("der")
+        await("Right!")
+        shown()?.size shouldBe IntSize(120, 180)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1000dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a large picture is read as sharp as it is drawn, but not in full`() {
+        val name = picture(3000, 4500)
+        data { dog(image = name) }
+        start()
+        tap("der")
+        await("Right!")
+        val drawn = shown().shouldNotBeNull()
+        val read = readPicture(media.root, name).shouldNotBeNull()
+        read.height shouldBeGreaterThanOrEqual drawn.height
+        read.height shouldBeLessThan 4500
     }
 
     @Test

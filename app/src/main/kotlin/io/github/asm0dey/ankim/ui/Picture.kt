@@ -6,13 +6,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -31,19 +32,27 @@ internal fun readPicture(
     if (file.parentFile != mediaDir) return null
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, options)
-    val screen = Resources.getSystem().displayMetrics.run { minOf(widthPixels, heightPixels) }
-    val side = maxOf(options.outWidth, options.outHeight)
+    val screen = Resources.getSystem().displayMetrics
     options.inJustDecodeBounds = false
-    options.inSampleSize = (side / screen).coerceAtLeast(1).takeHighestOneBit()
+    // The whole picture has to fit, so the side that is tighter decides.
+    options.inSampleSize =
+        maxOf(options.outWidth / screen.widthPixels, options.outHeight / screen.heightPixels, 1).takeHighestOneBit()
     return BitmapFactory.decodeFile(file.path, options)?.asImageBitmap()
 }
 
-/** Whole, and never larger than it is. Decoration for TalkBack, because no deck says what is on it. */
+/** Whole, and never larger than a dp for each of its pixels. Decoration for TalkBack, because no deck says what is on it. */
 @Composable
 internal fun Picture(
     picture: ImageBitmap,
     modifier: Modifier = Modifier,
-) = Image(picture, contentDescription = null, modifier.clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Inside)
+) = Image(
+    picture,
+    contentDescription = null,
+    modifier
+        .sizeIn(maxWidth = picture.width.dp, maxHeight = picture.height.dp)
+        .aspectRatio(picture.width / picture.height.toFloat())
+        .clip(RoundedCornerShape(16.dp)),
+)
 
 /** Puts the [picture] under the [content], in the room that this leaves. Scrolls when that isn't enough to see something. */
 @Composable

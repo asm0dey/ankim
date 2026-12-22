@@ -193,7 +193,8 @@ internal fun gapToFlip(
     buildAnnotatedString {
         val hint = gap.hint ?: return@buildAnnotatedString append(gap.sentence)
         append(gap.sentence.substringBefore(GAP))
-        withStyle(SpanStyle(color = muted)) { append("[…\u00A0($hint)]") }
+        // Isolated, because the first letter gives a text its direction, and that must not be one of the hint.
+        withStyle(SpanStyle(color = muted)) { append("[…\u00A0(\u2068$hint\u2069)]") }
         append(gap.sentence.substringAfter(GAP))
     }
 
