@@ -1,0 +1,58 @@
+package io.github.asm0dey.ankim.kurt
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+private const val STRIPE = 7
+private const val MAX_CUBES = 3
+
+data class Kurt(
+    val length: Int = 0,
+    val streak: Int = 0,
+    val bestStreak: Int = 0,
+    val cubes: Int = 0,
+    val lastDay: LocalDate? = null,
+) {
+    val stripes get() = length / STRIPE
+}
+
+enum class Mood { NEW, HAPPY, FROZEN, SAD }
+
+data class KurtToday(
+    val kurt: Kurt,
+    val mood: Mood,
+    val studiedToday: Boolean,
+)
+
+/** How Kurt looks on [today]. A preview only: saving it would charge the same absence twice. */
+fun Kurt.seenOn(today: LocalDate): KurtToday {
+    if (lastDay == null) return KurtToday(this, Mood.NEW, studiedToday = false)
+    // Negative when today is before lastDay (clock set back, flight west): nothing was missed.
+    val missed = ChronoUnit.DAYS.between(lastDay, today) - 1
+    return when {
+        missed <= 0 -> KurtToday(this, Mood.HAPPY, studiedToday = today == lastDay)
+        missed <= cubes -> KurtToday(copy(cubes = cubes - missed.toInt()), Mood.FROZEN, studiedToday = false)
+        else -> KurtToday(copy(length = maxOf(length - STRIPE, 1), streak = 0), Mood.SAD, studiedToday = false)
+    }
+}
+
+/** [before] is Kurt as [seenOn] showed him, with any absence already applied. */
+data class Growth(
+    val before: Kurt,
+    val after: Kurt,
+    val grew: Boolean,
+    val newStripe: Boolean,
+    val cubeWon: Boolean,
+)
+
+/** Only the first session of a study day grows Kurt. The result's [Growth.after] is what gets saved. */
+fun Kurt.finishSession(today: LocalDate): Growth {
+    if (lastDay != null && today <= lastDay) return Growth(this, this, grew = false, newStripe = false, cubeWon = false)
+    val before = seenOn(today).kurt
+    val length = before.length + 1
+    val streak = before.streak + 1
+    val newStripe = length % STRIPE == 0
+    val cubeWon = newStripe && before.cubes < MAX_CUBES
+    val after = Kurt(length, streak, maxOf(before.bestStreak, streak), before.cubes + if (cubeWon) 1 else 0, today)
+    return Growth(before, after, grew = true, newStripe = newStripe, cubeWon = cubeWon)
+}
