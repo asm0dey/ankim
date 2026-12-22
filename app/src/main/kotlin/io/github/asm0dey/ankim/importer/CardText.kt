@@ -11,10 +11,12 @@ data class CardText(
 )
 
 /** No card a person can study is longer, and the database must be able to read back what it stored. */
-private const val MAX_TEXT = 20_000
+internal const val MAX_TEXT = 20_000
+
+private const val MAX_MEDIA_NAME = 500
 
 /** A quote that is still open after this many characters was never meant as one. */
-private const val MAX_TAG = 10_000
+private const val MAX_TAG = 2_000
 
 private val lineTags =
     setOf(
@@ -50,7 +52,7 @@ private val hiddenTags = setOf("script", "style")
 private val lineEnds = Regex("[\r\n\t]")
 private val spaces = Regex("""[\s\p{Z}]+""")
 private val invisible = Regex("[\u00AD\u200B\u2060\uFEFF]")
-private val sound = Regex("""\[sound:([^\]]{1,500})\]""")
+private val sound = Regex("""\[sound:([^\[\]]{1,500})\]""")
 private val source = Regex("""\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", RegexOption.IGNORE_CASE)
 private val entity = Regex("""&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z]{2,8}));""")
 
@@ -207,7 +209,7 @@ private fun tagEnd(
 /** Null for a picture that isn't in the deck file. */
 private fun imageName(tag: String): String? {
     val address = decodeEntities(source.find(tag)?.run { groupValues.drop(1).firstOrNull(String::isNotEmpty) } ?: return null)
-    if (address.startsWith("data:") || "//" in address) return null
+    if (address.length > MAX_MEDIA_NAME || address.startsWith("data:") || "//" in address) return null
     // Anki writes "my dog.jpg" as "my%20dog.jpg". A name with a stray "%" is not encoded.
     return runCatching { URLDecoder.decode(address.replace("+", "%2B"), "UTF-8") }.getOrDefault(address)
 }

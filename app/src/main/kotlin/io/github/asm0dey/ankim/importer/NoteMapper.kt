@@ -5,7 +5,6 @@ import io.github.asm0dey.ankim.data.Gender
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.NoteMapping
 import io.github.asm0dey.ankim.data.TrackKind
-import io.github.asm0dey.ankim.dictionary.parseGermanWord
 import io.github.asm0dey.ankim.fsrs.PastReview
 
 /** Stands in [Gap.sentence] where the answer belongs. */
@@ -20,7 +19,7 @@ data class DraftItem(
     val front: String,
     val back: String,
     val gap: Gap? = null,
-    /** The example field as it is in the deck, HTML included. */
+    /** The example field as it is in the deck, HTML included. Null if it is too long to be one. */
     val example: String? = null,
     /** The gender the deck gives. Null for words that exist only in the plural. */
     val article: Gender? = null,
@@ -42,6 +41,12 @@ private const val MAX_GAP_WORDS = 3
 /** Fields can repeat in a template, so this keeps a small file from growing without end. */
 private const val MAX_HTML = 20_000_000
 
+/** Anki numbers cloze gaps up to 499. */
+private const val MAX_CARDS = 500
+
+/** For all cards of a note together, in characters. Every card repeats the note's text. */
+private const val MAX_NOTE_TEXT = 4_000_000
+
 /** Deeper nested cloze gaps are left as text. Anki itself allows fewer. */
 private const val MAX_CLOZE_DEPTH = 10
 
@@ -53,46 +58,50 @@ private val whitespace = Regex("""\s+""")
 private val blank = Regex("_{3,}")
 private val clozeToken = Regex("""\{\{c(\d{1,5}(?:,\d{1,5}){0,20})::|::|\}\}""")
 
-/** Anki's own mark between the repeated question and the answer. */
-private val answerLine = Regex("""<hr\b[^>]*\bid\s*=\s*["']?answer\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val ruledLine = Regex("""<hr\b([^<>]{0,200})>""", RegexOption.IGNORE_CASE)
+private val answerId = Regex("""\bid\s*=\s*["']?answer\b""", RegexOption.IGNORE_CASE)
 
-private val separablePrefix = Regex("""(?<=\p{L})\|-?(?=\p{L})""")
+/** Takes the place of `<hr id=answer>`, Anki's mark between the repeated question and the answer. */
+private const val ANSWER_LINE = "\uE002"
 
-/** "denken an +Akk" */
-private val governedCase = Regex("""\s*\+\s?(?:Dat(?:iv)?|Akk(?:usativ)?|Gen(?:itiv)?)\b\.?""", RegexOption.IGNORE_CASE)
-private val lastWord = Regex("""\s\S+$""")
-
-private val noPlural = Regex("""^(?:keine?|ohne|no|none|(?:nur )?(?:sg|sing|singular))\b""", RegexOption.IGNORE_CASE)
-private val onlyPlural = Regex("""^(?:nur|only) pl|^plural only|^pluralwort""", RegexOption.IGNORE_CASE)
-private val inBrackets = Regex("""\([^()]*\)""")
 private val pluralSeparators = Regex("[,;/\n]")
-private val leadingDie = Regex("^die ", RegexOption.IGNORE_CASE)
-private val germanNoun = Regex("""\p{Lu}[\p{L}\p{M}'’ -]+""")
 
-/** The words, gap cards and plain cards of [note]. Empty if there is nothing to ask. */
+/** The words, gap cards and plain cards of [note]. Empty if there is nothing to ask, or far too much. [language] is the deck's. */
 fun mapNote(
     note: AnkiNote,
     type: AnkiNoteType,
     mapping: NoteMapping,
+    language: String?,
 ): List<DraftItem> {
     val fields = type.fields.zip(note.fields).toMap()
     val cards = note.cards.distinctBy { it.ord }
+    if (cards.size > MAX_CARDS) return emptyList()
     val filled = fields.filterValues { cleanField(it) != CardText("", null, null) }.keys
-    if (type.isCloze) return cards.mapNotNull { clozeCard(note, it, type, fields, filled) }
+    if (type.isCloze) return cards.asSequence().mapNotNull { clozeCard(note, it, type, fields, filled) }.upToLimit()
 
     val templates = type.templates.associateBy { it.ord }
     val faces = cards.mapNotNull { card -> templates[card.ord]?.let { CardFaces(card, it, note, fields, filled) } }
-    val gaps = faces.mapNotNull { it.gapCard() }
-    if (!mapping.isWords || gaps.isNotEmpty()) {
-        val gapKeys = gaps.map { it.sourceKey }.toSet()
-        return gaps + faces.filter { it.key !in gapKeys }.mapNotNull { it.plainCard() }
+    if (!mapping.isWords || faces.any { it.gapCard() != null }) {
+        return faces.asSequence().mapNotNull { it.gapCard() ?: it.plainCard() }.upToLimit()
     }
 
-    val word = word(note, fields, mapping) ?: return emptyList()
+    val word = word(note, fields, mapping, language) ?: return emptyList()
     val wordCards = mutableMapOf<TrackKind, CardFaces>()
     val others = faces.filter { face -> face.wordTrack(mapping)?.let { wordCards.putIfAbsent(it, face) == null } != true }
     val histories = wordCards.flatMap { (track, face) -> face.card.histories(track).toList() }.toMap()
-    return listOf(word.copy(histories = histories)) + others.mapNotNull { it.plainCard() }
+    return (sequenceOf(word.copy(histories = histories)) + others.asSequence().mapNotNull { it.plainCard() }).upToLimit()
+}
+
+/** All or nothing: half a note would look like a complete one. */
+private fun Sequence<DraftItem>.upToLimit(): List<DraftItem> {
+    var length = 0
+    return buildList {
+        for (item in this@upToLimit) {
+            length += item.front.length + item.back.length + (item.gap?.run { sentence.length + answer.length + (note?.length ?: 0) } ?: 0)
+            if (length > MAX_NOTE_TEXT) return emptyList()
+            add(item)
+        }
+    }
 }
 
 private fun AnkiCard.histories(track: TrackKind) =
@@ -102,63 +111,51 @@ private fun word(
     note: AnkiNote,
     fields: Map<String, String>,
     mapping: NoteMapping,
+    language: String?,
 ): DraftItem? {
     fun clean(name: String?) = cleanField(fields[name].orEmpty())
     val wordSide = clean(mapping.wordField)
     val meaningSide = clean(mapping.meaningField)
     if (wordSide.text.isEmpty() || meaningSide.text.isEmpty()) return null
 
-    val (headword, grammar) = headword(wordSide.text)
     val articleText = clean(mapping.articleField).text
-    val front = if (articleText.isEmpty() || headword.startsWith("$articleText ", ignoreCase = true)) headword else "$articleText $headword"
-    val fieldGender = Gender.entries.find { it.article == articleText.lowercase() }
-    // "das heißt" has an article field too, but no gender.
-    val gender = fieldGender?.takeIf { front.drop(it.article.length + 1).first().isUpperCase() } ?: parseGermanWord(front).article
-
     val pluralText = clean(mapping.pluralField).text
-    val plurals = plurals(pluralText)
-    val pluralOnly =
-        onlyPlural.containsMatchIn(pluralText) || (gender == Gender.F && plurals?.singleOrNull() == front.replace(leadingDie, ""))
+    val side =
+        if (language == "de") {
+            germanWordSide(wordSide.text, articleText, pluralText)
+        } else {
+            WordSide(withArticle(articleText, wordSide.text), plurals = splitPlurals(pluralText).ifEmpty { null })
+        }
     return DraftItem(
         sourceKey = note.guid,
         kind = ItemKind.WORD,
-        front = front,
-        back = if (grammar.isEmpty()) meaningSide.text else "${meaningSide.text} ($grammar)",
-        example = fields[mapping.exampleField]?.ifBlank { null },
-        article = gender.takeUnless { pluralOnly },
-        pluralOnly = pluralOnly,
-        plurals = if (pluralOnly) emptyList() else plurals,
+        front = side.front,
+        back = if (side.grammar.isEmpty()) meaningSide.text else "${meaningSide.text} (${side.grammar})",
+        example = fields[mapping.exampleField]?.takeIf { it.isNotBlank() && it.length <= MAX_TEXT },
+        article = side.article,
+        pluralOnly = side.pluralOnly,
+        plurals = side.plurals,
         audio = clean(mapping.audioField).audio ?: wordSide.audio,
         image = clean(mapping.imageField).image ?: wordSide.image ?: meaningSide.image,
     )
 }
 
-/**
- * The word as people write it, and the cases it takes, which nobody should have to type: "ab|biegen" and "",
- * "denken an" and "+Akk". A word with several prepositions stands alone: "sich streiten" and "mit +Dat über +Akk".
- */
-private fun headword(text: String): Pair<String, String> {
-    val joined = text.replace(separablePrefix, "")
-    val cases = governedCase.findAll(joined).toList()
-    if (cases.isEmpty()) return joined to ""
-    val beforeFirst = joined.take(cases.first().range.first)
-    val word = if (cases.size == 1) joined.replace(governedCase, "") else beforeFirst.replace(lastWord, "")
-    if (word.isBlank()) return joined to ""
-    val grammar = if (cases.size == 1) cases.single().value else joined.drop(word.length)
-    return word to grammar.trim()
-}
+/** What the fields for the word, its article and its plural say. */
+internal class WordSide(
+    val front: String,
+    /** What the word needs in a sentence, to be shown with the meaning. */
+    val grammar: String = "",
+    val article: Gender? = null,
+    val pluralOnly: Boolean = false,
+    val plurals: List<String>? = null,
+)
 
-/** Null when the text gives no whole plural: endings such as "-e" are left to the dictionary. */
-private fun plurals(text: String): List<String>? {
-    if (noPlural.containsMatchIn(text)) return emptyList()
-    return text
-        .replace(inBrackets, " ")
-        .split(pluralSeparators)
-        .map { it.trim().replace(leadingDie, "") }
-        .filter(germanNoun::matches)
-        .distinct()
-        .ifEmpty { null }
-}
+internal fun withArticle(
+    articleText: String,
+    word: String,
+) = if (articleText.isEmpty() || word.startsWith("$articleText ", ignoreCase = true)) word else "$articleText $word"
+
+internal fun splitPlurals(text: String): List<String> = text.split(pluralSeparators).map(String::trim).filter(String::isNotEmpty)
 
 /** Both sides of a card, as Anki would show them. */
 private class CardFaces(
@@ -170,16 +167,16 @@ private class CardFaces(
     private val filled: Set<String>,
 ) {
     val key = "${note.guid}:${card.ord}"
-    private val question = question { fields[it] }
-    private val front = cleanField(question)
+    private val front = cleanField(question(fields::get))
 
     private fun question(field: (String) -> String?) =
         render(template.question, filled) { filters, name -> if ("type" in filters) null else field(name) }
 
     private fun answer(
         frontSide: String,
-        field: (String) -> String?,
-    ) = render(template.answer, filled) { _, name -> if (name == "FrontSide") frontSide else field(name) }
+        template: String = markAnswerLine(this.template.answer),
+        field: (String) -> String? = fields::get,
+    ) = render(template, filled) { _, name -> if (name == "FrontSide") frontSide else field(name) }
 
     /** Which direction of the word this card asks for, null for neither. */
     fun wordTrack(mapping: NoteMapping): TrackKind? {
@@ -192,7 +189,7 @@ private class CardFaces(
             }
         }
         val asked = cleanField(question(mark)).text
-        val answered = cleanField(answer("", mark)).text
+        val answered = cleanField(answer("", template.answer, mark)).text
         return when {
             WORD_MARK in asked && MEANING_MARK !in asked && MEANING_MARK in answered -> TrackKind.UNDERSTAND
             MEANING_MARK in asked && WORD_MARK !in asked && WORD_MARK in answered -> TrackKind.RECALL
@@ -202,14 +199,14 @@ private class CardFaces(
 
     fun gapCard(): DraftItem? {
         if (blank !in front.text) return null
-        val answer = cleanField(answer("", fields::get).afterAnswerLine())
+        val answer = cleanField(answer(""))
         return blankCard(key, front.text, answer.text, front.audio ?: answer.audio)
             ?.copy(image = front.image ?: answer.image, histories = card.histories(TrackKind.GAP))
     }
 
     /** Null when a side has nothing to show or play. */
     fun plainCard(): DraftItem? {
-        val back = cleanField(answer(question, fields::get).afterAnswerLine())
+        val back = cleanField(answer(question(fields::get)))
         if (front == CardText("", null, null) || back == CardText("", null, null)) return null
         return DraftItem(
             sourceKey = key,
@@ -223,7 +220,9 @@ private class CardFaces(
     }
 }
 
-private fun String.afterAnswerLine() = answerLine.findAll(this).lastOrNull()?.let { substring(it.range.last + 1) } ?: this
+/** Only the template's own line counts: one inside a field is part of the text. */
+private fun markAnswerLine(template: String) =
+    template.replace(ruledLine) { if (answerId in it.groupValues[1]) "{{$ANSWER_LINE}}" else it.value }
 
 /** A gap card from a question with one blank such as `___`, null if it isn't one. */
 internal fun blankCard(
@@ -231,7 +230,7 @@ internal fun blankCard(
     question: String,
     answer: String,
     audio: String? = null,
-): DraftItem? = gapCard(key, question.replace(blank, GAP), answer, audio = audio)
+): DraftItem? = if (blank in question) gapCard(key, question.replace(blank, GAP), answer, audio = audio) else null
 
 /** Null when there isn't exactly one gap, or the answer is too long to type. */
 internal fun gapCard(
@@ -292,7 +291,7 @@ private fun cloze(
                 val gap = open.removeLast()
                 val answer = content.substring(0, gap.hintAt ?: content.length)
                 if (gap.isHidden) answers += answer to content.substring(answer.length)
-                open.last().content.append(if (gap.isHidden) GAP else answer)
+                open.last().content.append(if (gap.isHidden) hidden(answer) else answer)
             }
 
             else -> {
@@ -302,6 +301,13 @@ private fun cloze(
     }
     open.last().content.append(html, at, html.length)
     return ClozeText(open.joinToString("") { it.opening + it.content }, answers)
+}
+
+/** The marker, between the spaces and line breaks that [answer] starts and ends with. */
+private fun hidden(answer: String): String {
+    val shown = cleanField("x${answer}x").text.drop(1).dropLast(1)
+    val around = shown.takeWhile(Char::isWhitespace) + GAP + shown.takeLastWhile(Char::isWhitespace)
+    return around.replace("\n", "<br>")
 }
 
 private fun clozeCard(
@@ -348,7 +354,7 @@ private fun clozeCard(
     return item.copy(image = sentence.image ?: note.image, histories = card.histories(track))
 }
 
-/** Fills in an Anki template. [field] gets the filters and the name of `{{filter:Name}}`; [filled] fields open `{{#Name}}`. */
+/** Fills in an Anki template, from the last [ANSWER_LINE] on if it has any. [field] gets the filters and the name of `{{filter:Name}}`; [filled] fields open `{{#Name}}`. */
 private fun render(
     template: String,
     filled: Set<String>,
@@ -375,6 +381,10 @@ private fun render(
 
             '/' -> {
                 if (sections.removeLastOrNull() == false) hidden--
+            }
+
+            ANSWER_LINE.single() -> {
+                if (hidden == 0) html.clear()
             }
 
             else -> {
@@ -410,9 +420,10 @@ private fun role(fieldName: String): Role? {
 
 private const val MAX_WORDS = 4
 private val shownArticle = Regex("""\p{L}{2,4}|\p{L}['’]""")
-private val articles = Gender.entries.map { it.article }
-private val germanArticle = Regex("""\b(?:[Dd]er|[Dd]ie|[Dd]as) \p{Lu}|^(?:der|die|das)$""")
-private val germanLetter = Regex("[äöüÄÖÜß]")
+
+/** Of the languages people often learn, for article fields whose name says nothing. */
+private val articles =
+    "der die das le la les l' l’ el los las un una une il lo gli o a os as um uma de het een en ett the an".split(' ').toSet()
 
 private fun hasLetter(text: String) = text.any(Char::isLetter)
 
@@ -444,17 +455,18 @@ fun guessMapping(
     val unnamed = type.fields.filter { roles[it] == null && it !in media }
     // Two fields are a question and an answer, even if the question is about articles.
     val article =
-        named(Role.ARTICLE).find { name -> written(name).all(shownArticle::matches) }
+        named(Role.ARTICLE).find { name -> written(name).run { isEmpty() || mostly(shownArticle::matches) } }
             ?: unnamed.takeIf { it.size > 2 }?.find(::hasArticles)
 
     val rest = (unnamed - setOfNotNull(article)).ifEmpty { type.fields }
+    val lettered = rest.filter { written(it).mostly(::hasLetter) }.ifEmpty { rest }
     val word =
         named(Role.WORD).firstOrNull()
-            ?: (rest - named(Role.MEANING).toSet()).ifEmpty { rest }.maxByOrNull { name ->
-                written(name).count { looksLikeWord(it) && (germanArticle in it || germanLetter in it) }
+            ?: (lettered - named(Role.MEANING).toSet()).ifEmpty { rest }.maxByOrNull { name ->
+                written(name).count { looksLikeWord(it) && looksGerman(it) }
             }
             ?: ""
-    val meaning = named(Role.MEANING).firstOrNull() ?: rest.find { it != word } ?: type.fields.find { it != word } ?: word
+    val meaning = named(Role.MEANING).firstOrNull() ?: (lettered + rest).find { it != word } ?: type.fields.find { it != word } ?: word
 
     val taken = setOf(word, meaning)
     val pairs = texts[word].orEmpty().zip(texts[meaning].orEmpty())
@@ -473,13 +485,4 @@ fun guessMapping(
             named(Role.IMAGE).firstOrNull()
                 ?: (media - taken).find { name -> roles[name] == null && texts.getValue(name).any { it.image != null } },
     )
-}
-
-/** "de" when German articles and umlauts say so. Null means no guess, not "no language". */
-fun guessLanguage(samples: List<AnkiNote>): String? {
-    val notes = samples.map { note -> note.fields.map { cleanField(it).text } }
-    val withArticle = notes.count { fields -> fields.any(germanArticle::containsMatchIn) }
-    val withLetter = notes.count { fields -> fields.any(germanLetter::containsMatchIn) }
-    // Umlauts alone could be Swedish or Turkish.
-    return if (withArticle * 10 > notes.size && (withArticle + withLetter) * 4 > notes.size) "de" else null
 }

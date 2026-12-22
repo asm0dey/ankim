@@ -63,6 +63,27 @@ class MarkdownCardsSpec :
             long.kind shouldBe ItemKind.PLAIN
             (long.front to long.back) shouldBe ("Er sagt, […]." to "Er sagt, dass er nicht kommt.")
         }
+        test("spaces inside a gap belong to the sentence") {
+            for (text in listOf("C: Ich habe[ eine] Katze", "C: Ich habe [eine ]Katze", "C: Ich habe [ eine ] Katze")) {
+                val card = parseMarkdownCards(text).single()
+                card.front shouldBe "Ich habe eine Katze"
+                card.gap?.sentence shouldBe "Ich habe […] Katze"
+                card.back shouldBe "eine"
+            }
+        }
+        test("a quoted omission is no gap") {
+            parseMarkdownCards("Q: What does […] mean?\nA: omission").single().kind shouldBe ItemKind.PLAIN
+            parseMarkdownCards("C: What does […] mean?").shouldBeEmpty()
+        }
+        test("entries that are too long or have too many gaps are skipped and counted, the others stay") {
+            val long = "Q: a\nA: ${"b".repeat(3_000_000)}"
+            val gaps = "C: ${"[a] b ".repeat(8_000)}"
+            val text = "Q: a\nA: b\n\n$long\n\n$gaps\n\nQ: no answer\n\nC: [ein] Hund"
+            parseMarkdownCards(text).map { it.back } shouldBe listOf("b", "ein")
+            skippedMarkdownEntries(text) shouldBe 3
+            parseMarkdownCards("C: ${"[a] b ".repeat(20)}") shouldHaveSize 20
+            parseMarkdownCards("C: ${"[a] b ".repeat(21)}").shouldBeEmpty()
+        }
         test("incomplete entries are left out") {
             parseMarkdownCards("just text\n\nQ: no answer\n\nQ:\nA: no question\n\nA: alone\n\nC: no gap\n\nC: empty []").shouldBeEmpty()
         }

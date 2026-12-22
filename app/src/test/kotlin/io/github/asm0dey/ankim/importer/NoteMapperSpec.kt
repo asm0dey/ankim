@@ -10,8 +10,13 @@ import io.kotest.assertions.assertSoftly
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.datatest.withData
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
+
+private const val HOSTILE_REPEATS = 300_000
 
 private const val ANSWER = "{{FrontSide}}\n\n<hr id=answer>\n\n"
 
@@ -72,8 +77,9 @@ private fun card(
 private fun mapped(
     type: AnkiNoteType,
     note: AnkiNote,
+    language: String? = "de",
     change: NoteMapping.() -> NoteMapping = { copy(isWords = true) },
-) = mapNote(note, type, guessMapping(type, listOf(note)).change())
+) = mapNote(note, type, guessMapping(type, listOf(note)).change(), language)
 
 private fun plain(
     question: String,
@@ -85,7 +91,8 @@ private fun word(
     word: String,
     article: String = "",
     plural: String = "",
-) = mapNote(wordRow(word, article, plural, "x"), wordList, guessMapping(wordList, wordRows)).single()
+    language: String? = "de",
+) = mapNote(wordRow(word, article, plural, "x"), wordList, guessMapping(wordList, wordRows), language).single()
 
 class NoteMapperSpec :
     FunSpec({
@@ -124,6 +131,8 @@ class NoteMapperSpec :
                 cleanField("<a href=\"'>".repeat(300_000)).text shouldBe ""
                 cleanField("<div>".repeat(1_000_000)).text shouldBe ""
                 cleanField("[sound:".repeat(1_000_000)).audio shouldBe null
+                cleanField("<b =\">\"".repeat(200_000)).text.length shouldBe 20_000
+                cleanField("<img src='${"a".repeat(100_000)}.jpg'>").image shouldBe null
             }
         }
 
@@ -239,9 +248,101 @@ class NoteMapperSpec :
                 "sich informieren" to ("sich informieren" to "x"),
                 "denken an +Akk" to ("denken an" to "x (+Akk)"),
                 "warten auf + Akkusativ" to ("warten auf" to "x (+ Akkusativ)"),
+                "+Dat helfen" to ("helfen" to "x (+Dat)"),
                 "Zuhören +Dat" to ("Zuhören" to "x (+Dat)"),
                 "sich streiten mit +Dat über +Akk" to ("sich streiten" to "x (mit +Dat über +Akk)"),
             ) { (field, sides) -> word(field).run { front to back } shouldBe sides }
+        }
+
+        context("decks that aren't German keep their text") {
+            withData("amigo|amiga", "el|la", "ab|biegen", "foo +Akk", "die Katze", "der Hund, -e") { text ->
+                for (language in listOf(null, "es", "en")) {
+                    assertSoftly(word(text, language = language)) {
+                        front shouldBe text
+                        back shouldBe "x"
+                        article shouldBe null
+                        pluralOnly shouldBe false
+                        plurals shouldBe null
+                    }
+                }
+            }
+            test("no field is read as German") {
+                assertSoftly(word("Kosten", "die", "Kosten", language = null)) {
+                    front shouldBe "die Kosten"
+                    article shouldBe null
+                    pluralOnly shouldBe false
+                    plurals shouldBe listOf("Kosten")
+                }
+                word("casa", "la", "casas / casitas", "es").plurals shouldBe listOf("casas", "casitas")
+                word("x", "", "nur Pl.", "es").run { pluralOnly to plurals } shouldBe (false to listOf("nur Pl."))
+            }
+            test("Spanish to English, with articles") {
+                val type = noteType(listOf("English", "Word", "Article", "Plural"), "{{Article}} {{Word}}" to "$ANSWER{{English}}")
+                val rows =
+                    listOf(
+                        note("friend", "amigo|amiga", "el/la", "amigos"),
+                        note("house", "casa", "la", "casas"),
+                        note("water", "agua", "el", ""),
+                    )
+                val mapping = guessMapping(type, rows)
+                mapping shouldBe NoteMapping("5", true, "Word", "English", "Article", "Plural", null, null, null)
+                guessLanguage(rows) shouldBe null
+                rows.map { mapNote(it, type, mapping, null).single() }.map { Triple(it.front, it.back, it.plurals) } shouldBe
+                    listOf(
+                        Triple("el/la amigo|amiga", "friend", listOf("amigos")),
+                        Triple("la casa", "house", listOf("casas")),
+                        Triple("el agua", "water", null),
+                    )
+            }
+            test("an article field without a telling name") {
+                val type = noteType(listOf("A", "B", "C"), "{{A}} {{B}}" to "{{C}}")
+                val rows = listOf(note("el", "perro", "dog"), note("la", "casa", "house"), note("", "comer", "to eat"))
+                guessMapping(type, rows) shouldBe NoteMapping("5", true, "B", "C", "A", null, null, null, null)
+            }
+            test("English to Russian, without articles") {
+                val type =
+                    noteType(
+                        listOf("English", "Russian"),
+                        "{{English}}" to "$ANSWER{{Russian}}",
+                        "{{Russian}}" to "$ANSWER{{English}}",
+                    )
+                val rows = listOf(note("house", "дом"), note("to give up", "сдаваться"), note("die", "умирать"))
+                val mapping = guessMapping(type, rows)
+                mapping shouldBe NoteMapping("5", true, "English", "Russian", null, null, null, null, null)
+                guessLanguage(rows) shouldBe null
+                rows.map { mapNote(it, type, mapping, null).single() }.map { it.front to it.back } shouldBe
+                    listOf("house" to "дом", "to give up" to "сдаваться", "die" to "умирать")
+            }
+        }
+
+        test("an example too long for the database is left out") {
+            val row = wordRow("Abend", "der", "Abende", "вечер", example = "a".repeat(20_001))
+            mapNote(row, wordList, guessMapping(wordList, wordRows), "de").single().example shouldBe null
+        }
+
+        context("hostile notes end quickly and small") {
+            withData("<hr id=answer ", "<hr ", "<hr id=", "<hr id=answer>", "{{c1::", "___ ", "[sound:", "<img src='") { part ->
+                val text = part.repeat(HOSTILE_REPEATS)
+                val hostile = note(text, "dem").copy(cards = listOf(card(0), card(1)))
+                measureTime {
+                    for (isWords in listOf(true, false)) mapped(reversed, hostile) { copy(isWords = isWords) }
+                    mapped(reversed.copy(templates = listOf(AnkiTemplate(0, "{{Front}}", text))), hostile)
+                    mapped(cloze, hostile)
+                } shouldBeLessThan 10.seconds
+            }
+            test("a note with too much text on all its cards together is skipped") {
+                val text = (1..400).joinToString(" ") { "{{c$it::wort}} und noch viel mehr Text dazwischen" }
+                mapped(cloze, note(text, "").copy(cards = List(400) { card(it) })).shouldBeEmpty()
+                val type = noteType(listOf("Front", "Back"), *Array(400) { "$it {{Front}}" to "{{Back}}" })
+                mapped(type, note("a ".repeat(9_000), "b").copy(cards = List(400) { card(it) })) { copy(isWords = false) }.shouldBeEmpty()
+            }
+            test("a note with more cards than Anki allows gaps is skipped") {
+                mapped(cloze, note("{{c1::x}} y", "").copy(cards = List(501) { card(it) })).shouldBeEmpty()
+            }
+            test("a long list of short gaps is fine") {
+                val text = (1..60).joinToString(" ") { "{{c$it::wort}} und" }
+                mapped(cloze, note(text, "").copy(cards = List(60) { card(it) })).size shouldBe 60
+            }
         }
 
         context("gap cards") {
@@ -265,6 +366,26 @@ class NoteMapperSpec :
             test("hint, note and recording come along") {
                 mapped(cloze, note("Ich helfe {{c1::dem::der}} Mann.[sound:mann.mp3]", "helfen + dative")).single().gap shouldBe
                     Gap("Ich helfe […] Mann.", "dem", "der", null, "helfen + dative", "mann.mp3")
+            }
+            withData(
+                "Ich habe {{c1::eine }}Katze.",
+                "Ich habe{{c1:: eine}} Katze.",
+                "Ich habe {{c1::<b>eine&nbsp;</b>}}Katze.",
+                "Ich habe {{c1:: eine ::ein}} Katze.",
+            ) { text ->
+                val item = mapped(cloze, note(text, "")).single()
+                item.front shouldBe "Ich habe eine Katze."
+                item.gap?.sentence shouldBe "Ich habe […] Katze."
+                item.back shouldBe "eine"
+            }
+            test("a line break inside a gap stays outside of the marker") {
+                mapped(cloze, note("Eins{{c1::<div>zwei</div>}}drei", "")).single().run { gap?.sentence to front } shouldBe
+                    ("Eins\n[…]\ndrei" to "Eins\nzwei\ndrei")
+            }
+            test("a question that quotes an omission is no gap card") {
+                val item = mapped(basic, note("What does […] mean?", "omission")) { copy(isWords = false) }.single()
+                item.kind shouldBe ItemKind.PLAIN
+                item.front shouldBe "What does […] mean?"
             }
             test("two gaps at once or a long answer are plain cards") {
                 val two = mapped(cloze, note("Ich {{c1::rufe}} dich {{c1::an}}.", "")).single()
@@ -304,6 +425,14 @@ class NoteMapperSpec :
             test("are rendered from their template") {
                 plain("{{Front}}?", "$ANSWER{{Back}}", "7 × 8", "56", "").run { front to back } shouldBe ("7 × 8?" to "56")
                 plain("{{Front}}", "{{FrontSide}} = {{Back}}", "7 × 8", "56", "").back shouldBe "7 × 8 = 56"
+            }
+            test("the answer starts after the template's line, not after one in a field") {
+                val question = "{{Front}}"
+                plain(question, "$ANSWER{{Back}}", "a", "b<hr id=answer>c", "").back shouldBe "b\nc"
+                plain(question, "{{Front}}<HR class=x id='answer' />{{Back}}", "a", "b", "").back shouldBe "b"
+                val either = "{{#Extra}}x<hr id=answer>{{Extra}}{{/Extra}}{{^Extra}}y<hr id=answer>{{Back}}{{/Extra}}"
+                plain(question, either, "a", "b", "c").back shouldBe "c"
+                plain(question, either, "a", "b", "").back shouldBe "b"
             }
             test("sections depend on whether the field has content") {
                 val question = "{{Front}}{{#Extra}} ({{Extra}}){{/Extra}}{{^Extra}} (nothing){{/Extra}}"
@@ -377,6 +506,18 @@ class NoteMapperSpec :
                         note("", "gehen", "to go", "[sound:g.mp3]", ""),
                     )
                 guessMapping(type, rows) shouldBe NoteMapping("5", true, "B", "C", "A", null, null, "D", "E")
+            }
+            test("a number is neither the word nor the meaning") {
+                val german = noteType(listOf("Nr", "German", "English"), "{{German}}" to "{{English}}")
+                guessMapping(german, listOf(note("1", "gehen", "to go"), note("2", "Hund", "dog"))) shouldBe
+                    NoteMapping("5", true, "German", "English", null, null, null, null, null)
+                val unnamed = noteType(listOf("Nr", "A", "B"), "{{A}}" to "{{B}}")
+                guessMapping(unnamed, listOf(note("1", "perro", "dog"), note("2", "gato", "cat"))) shouldBe
+                    NoteMapping("5", true, "A", "B", null, null, null, null, null)
+            }
+            test("one double article doesn't hide the article field") {
+                val rows = wordRows + wordRow("Joghurt", "der/das", "Joghurts", "йогурт")
+                guessMapping(wordList, rows).articleField shouldBe "ArticleDisplay"
             }
             test("sums, sentences and cloze notes are not words") {
                 guessMapping(basic, listOf(note("7 × 8", "56"))).isWords shouldBe false
