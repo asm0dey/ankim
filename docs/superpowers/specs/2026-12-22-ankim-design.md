@@ -18,7 +18,8 @@ They already tried once: in February 2026 they wrote 32 cards on German articles
 
 - Bring the user back daily through reminders, a mascot and rewards.
 - Make them produce answers, with plain card flipping always available.
-- Teach German grammar around the words they are already learning.
+- Teach grammar through the decks themselves: gap cards, example sentences and the deck's own extra fields.
+- **Nothing hardcoded for any language (decided).** No word lists, endings, spelling rules, article names or field names of any language in the code. What the app knows about a language it learns from the deck.
 - Fit in 15 minutes a day, in sessions of about 4 minutes that always end.
 - Open existing Anki decks.
 
@@ -29,7 +30,7 @@ They already tried once: in February 2026 they wrote 32 cards on German articles
 - Syncing back to Anki or AnkiWeb (call).
 - A built-in course with a fixed path. The user considered it and declined.
 - Showing Anki's custom card templates exactly as designed.
-- Built-in article and plural questions for languages other than German. Everything else, including grammar through gap cards, works for a deck in any language (decided: the app is not only for German, and "grammar is also just decks").
+- A built-in dictionary or grammar of any language. A deck without articles or plurals gets no questions about them.
 
 ## Anti-goals
 
@@ -69,16 +70,14 @@ For grammar material they picked "your decks + dictionary + AI sentences" over "
 
 ### Cards and tracks
 
-An imported note becomes one **word**, or one or more **plain cards** if it isn't a German word with a meaning. Each word has separate **tracks**, each with its own FSRS state, so knowing *Hund* doesn't hide trouble with its plural. The split and the exercises are calls:
+An imported note becomes one **word**, or one or more **gap cards** or **plain cards**. Each word has separate **tracks**, each with its own FSRS state, so knowing *Hund* doesn't hide trouble with its plural. The split and the exercises are calls:
 
 | Track | Applies to | New | Learning (under 21 days) | Strong |
 |---|---|---|---|---|
-| **Understand** (German to meaning) | every word | see it, pick the meaning | hear it, pick the meaning | hear or see it, type the meaning or flip |
-| **Recall** (meaning to German) | every word | pick the German word | type it | type it |
-| **Article** | nouns in the dictionary | tap *der/die/das* | tap | type article and noun |
-| **Plural** | nouns in the dictionary | pick the plural | type it | type it |
-| **Verb forms** | verbs in the dictionary | pick the form | type it | type it |
-| **Case in a sentence** | nouns with sentences | pick the article for the gap | pick | type it |
+| **Understand** (word to meaning) | every word | see it, pick the meaning | hear it, pick the meaning | hear or see it, type the meaning or flip |
+| **Recall** (meaning to word) | every word | pick the word | type it | type it |
+| **Choice field** | words whose deck has a field with only a few different values, such as *der/die/das* | tap the value | tap | tap |
+| **Typed field** | words whose deck has another short field, such as the plural | pick it | type it | type it |
 | **Gap** | gap cards, any language | type the missing form into the sentence | same | same |
 
 - "New" lasts until the track's stability passes 3 days. "Learning" and "Strong" also go by stability. Here and below, "days of stability" means the interval at which FSRS expects 90% recall.
@@ -87,9 +86,9 @@ An imported note becomes one **word**, or one or more **plain cards** if it isn'
 - **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. Grammar takes at most a third of it. Installing a later stage or importing a deck with history therefore never causes a flood.
 - **Plain cards** have one track and appear as flip cards.
 - **Gap cards** are the main way to learn grammar (decided): a full phrase with something missing, and the user puts in the right word in the right form. They come from Anki cloze notes, from `[gaps]` in Markdown files, and from ordinary cards with a blank such as `___` in the question. The gap shows the deck's hint if it has one, usually the base form: *Ich helfe [… der] Mann* wants *dem*. The answer must be exact. Typing the base form gets "Right word, wrong form". Afterwards the whole correct sentence is shown and read aloud, with the note's extra text as the reason. Gaps longer than 3 words, or several gaps hidden at once, are flip cards (call).
-- **Sentence gaps (decided):** a German word whose card has an example sentence also gets a Gap track, made on the phone from that sentence. For a noun the gap is the article or *ein*-word in front of it (*Ich tanze mit [… mein] Partner*: *meinem*), including articles that don't change, so that "it always changes" is never a safe guess. For other words it is the changed form (*leicht*: *einen leichten Rucksack*). The sentence's translation is shown with the question, because *den Künstler* and *die Künstler* can both fit without it. A sentence the rules can't handle with certainty makes no gap.
-- **The deck's own article and plural** beat the dictionary's. Plural-only words (*die Leute*) are never taught as feminine.
-- **Language** belongs to the deck: guessed at import, changed by the user, or none. The voice and spelling rules follow it. The dictionary and the Article and Plural tracks apply to German decks only. In this document "German" in Understand and Recall means the deck's language.
+- **Sentence gaps (decided):** a word whose card has an example sentence also gets a Gap track, made from that sentence by comparing letters only. If the deck shows a choice value before the word (*der Partner*), the gap is the short word in front of it that starts with the same letter (*Ich sehe [… der] Kampf*: *den*), also when it hasn't changed. Otherwise it is the word itself, when it appears in a changed form (*leise*: *mit leiser Stimme*). The translation is shown with the question. A sentence without exactly one match makes no gap.
+- **Extra fields** are suggested at import from what they contain, and the user switches each on or off. A value that repeats on many notes of a typed field, such as *kein Pl.*, is never asked.
+- **Language** belongs to the deck and only chooses the voice that reads it aloud. The user picks it at import; Android's own language detection may fill in a guess.
 
 ### Practice
 
@@ -97,14 +96,14 @@ Exercises get harder as a track gets stronger, as in the table above.
 
 - **Wrong answer:** show the right one with a one-line reason, then ask again before the session ends.
 - **Grading (call):** wrong is Again. Right is Good. Right but with a small typo is Hard, for Understand and Recall only: in grammar one letter is often the whole point (*den*, *dem*), so there it is wrong. The app never assigns Easy. Every answer is recorded, including repeats in the same session, because FSRS-7 models same-day reviews.
-- **Typed answers (call):** `ae/oe/ue/ss` count as `ä/ö/ü/ß`. A missing capital is accepted with a note. A missing umlaut is wrong, because it can change the word (*Mutter*, *Mütter*).
+- **Typed answers (call):** letter case, punctuation, text in brackets and words starting with `+` never matter, so *abbiegen* is right for *ab|biegen* and *denken an* for *denken an +Akk*. A missing accent or umlaut is wrong, with a note, because it can change the word. Comparison follows Unicode, not the rules of a language.
 - **Audio:** the deck's recording if there is one, otherwise Android's text-to-speech in the deck's language. With neither, listening exercises are not offered.
 
 ### Flip
 
 Decided: flipping must always be available. Same due cards as Practice, shown front then back. "Forgot" (or swipe left) is Again; "Knew it" (or swipe right) is Good. The user can switch between Practice and Flip mid-session. A Flip session counts fully for the day.
 
-Flip covers every track except case in a sentence, as simple question-and-answer cards. Understand shows the German first; Recall shows the meaning first. Sentence tracks wait for the next Practice session and never count as overdue, so someone who only flips is never penalised (call).
+Flip covers every track except case in a sentence, as simple question-and-answer cards. Understand shows the word first; Recall shows the meaning first. Sentence tracks wait for the next Practice session and never count as overdue, so someone who only flips is never penalised (call).
 
 ### Sessions and the daily load
 
@@ -141,7 +140,7 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 ### Prizes and achievements
 
 - **Chest:** one after the first session of each day. Contents vary: an ice cube, a sweater pattern, a hat, a scene for Kurt, or a card style. **Call:** at least one ice cube every 7 chests while holding fewer than 3, and no duplicate cosmetics until the set is complete.
-- **Achievements** mark real learning, such as "100 words you'll still know in a month" (predicted by FSRS) or "50 articles right in a row". **Call:** about 15 at launch.
+- **Achievements** mark real learning, such as "100 words you'll still know in a month" (predicted by FSRS) or "50 gaps right in a row". **Call:** about 15 at launch.
 - **Match:** pair words with meanings against the clock. A bonus game that never affects the schedule or Kurt's length, because recognising is easier than recalling.
 - **Call:** no XP or points. Kurt's length is the score. No hearts, no purchases.
 
@@ -155,7 +154,7 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 
 ### Importing decks
 
-- Anki `.apkg` and `.colpkg` files, both the older and the current format, with notes, media and review history where present. History from a German-to-meaning card seeds Understand, and from a meaning-to-German card seeds Recall. A note's other cards become plain cards with their own history, so nothing is lost.
+- Anki `.apkg` and `.colpkg` files, both the older and the current format, with notes, media and review history where present. History from a word-to-meaning card seeds Understand, and from a meaning-to-word card seeds Recall. A note's other cards become plain cards with their own history, so nothing is lost.
 - The first real deck is a B1 word list from German to Russian, 3,322 words with article, plural, picture, audio and an example sentence (`Goethe-Zertifikat_B1_Wortliste____DERU.apkg`, the user's download). It is never added to the repository.
 - Subdecks come in as one deck with their parent (call). New words from an alphabetical deck are shuffled, others keep the deck's order (call).
 - The user picks which decks to bring in, and can switch a deck off later. Switched-off decks never count as due.
@@ -168,26 +167,19 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 
 Open. The user wants both grammar and words from the start (decided) but hasn't chosen a source: "we will see". The February file covers grammar rules only and would last about four days.
 
-**Call:** build so that this doesn't block. Stage 1 relies on importing a deck. Before stage 1 is finished, ask the user again, with the working importer in hand: a deck of theirs, a shared AnkiWeb deck, or a built-in list of about 2,000 common words made from the dictionary. The built-in list is extra work and isn't in stage 1 unless they pick it. Stage 1 isn't done until there is a real vocabulary deck on the phone.
+**Call:** build so that this doesn't block. Stage 1 relies on importing a deck. Before stage 1 is finished, ask the user again, with the working importer in hand: a deck of theirs, a shared AnkiWeb deck. Stage 1 isn't done until there is a real vocabulary deck on the phone.
 
-### Dictionary
+### No dictionary
 
-A compact German set drawn from Wiktionary ships in the app: article, plural, case forms, verb forms and part of speech. Imported words are matched to it with any article in the card removed. A word with no match, or an ambiguous one (*der See*, *die See*) that the card doesn't settle, keeps only Understand and Recall. The app never guesses a gender.
+Decided on 2026-12-22, replacing the earlier choice of "decks + dictionary + AI sentences": the app ships no language data. A Wiktionary noun list had been built and was removed; it is in the git history before Task 16.
 
 ### AI sentences
 
-- Generated in the background when online, a few days ahead, for words whose sentence track is due soon. Studying never waits for one.
-- The gap is the article in front of the noun. The track rotates through accusative and dative, singular and plural.
-- Each sentence uses words the user already knows where possible, and comes with its answer, an English translation and a one-line reason.
-- **Checks before use (call):** the sentence must be built on a verb or preposition from a bundled, hand-checked list that says which case each one takes; the answer must match the dictionary's form for that case; and a second AI request must fill the gap the same way without seeing the answer. Sentences that fail any check are dropped. Prepositions that take either case (*in*, *auf*) are left out at first.
-- "This sentence is wrong" removes the sentence for good and undoes its effect on the schedule.
-- With none available, that word's other tracks carry on as normal.
-- The user supplies their own API key, stored encrypted. Only German words and grammar instructions are sent. A monthly spending limit is set in the app (call: 2 USD by default), and generation stops at it.
-- **Call:** Claude, using a small, low-cost model. Confirm the model and price in the current documentation when building.
+Open, for stage 2. If the user still wants them, the AI writes ordinary gap cards for a deck, in that deck's language, with nothing about the language in the app. Constraints that stay: generated ahead in the background, the user's own API key stored encrypted, a monthly spending limit (call: 2 USD), and "This sentence is wrong" removes a sentence for good.
 
 ### Look
 
-Chunky, soft-3D, toy-like style ("claymorphism"), as in the prototype: indigo `#4F46E5` for the main action on a pale `#EEF2FF` ground; Fredoka for headings and buttons, Nunito for text. *Der* is blue, *die* red and *das* green everywhere, always with the word itself so colour is never the only signal. Follow the system's light or dark setting (call). Text contrast at least 4.5:1, touch targets at least 48dp, reduced motion respected, everything usable with a screen reader.
+Chunky, soft-3D, toy-like style ("claymorphism"), as in the prototype: indigo `#4F46E5` for the main action on a pale `#EEF2FF` ground; Fredoka for headings and buttons, Nunito for text. The values of a choice field get their own colours, always with the word itself so colour is never the only signal. Follow the system's light or dark setting (call). Text contrast at least 4.5:1, touch targets at least 48dp, reduced motion respected, everything usable with a screen reader.
 
 ### Keeping progress safe
 
@@ -198,8 +190,8 @@ Call: the user can save a full backup to a file and restore it, and Android's ow
 Each stage is usable by itself and gets its own implementation plan.
 
 0. **Risk check.** Prove `fsrs-rs` 7 schedules a card on a real Android phone. If it can't be made to work, stop and return to the user with options.
-1. **Daily habit, words and grammar.** Import, Flip, the dictionary, the Understand, Recall, Article and Plural tracks, FSRS-7, sessions and daily load, Kurt with stripes, ice and missed days, reminders, backup. Because chests arrive in stage 3, stage 1 gives one ice cube for every new stripe (call).
-2. **Deeper grammar.** Verb forms, and cases in AI sentences. Reconsider before planning it: sentence gaps from the deck already cover much of the case practice, and since grammar is decks, AI sentences may be better as generated gap decks in any language than as a German-only track.
+1. **Daily habit, words and grammar.** Import, Flip, the Understand, Recall, field and Gap tracks, FSRS-7, sessions and daily load, Kurt with stripes, ice and missed days, reminders, backup. Because chests arrive in stage 3, stage 1 gives one ice cube for every new stripe (call).
+2. **More grammar.** Generated gap cards, if the user still wants them.
 3. **Prizes.** Chests, cosmetics, achievements, Match.
 
 ## The how
@@ -216,6 +208,6 @@ Each stage is usable by itself and gets its own implementation plan.
 - Import against real decks in both formats, plus broken files and re-import.
 - FSRS results against the Rust library's own reference values.
 - Session filling after a long break.
-- Typed-answer checking, including umlauts and no typo allowance in grammar.
+- Typed-answer checking, including accents and no typo allowance in grammar.
 - New-item limits for someone who does one session a day, and for someone who only flips.
-- AI sentences rejected when the form doesn't match the dictionary.
+- Every rule about words tested with decks in at least two unrelated languages.
