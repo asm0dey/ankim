@@ -1,0 +1,475 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
+package io.github.asm0dey.ankim.importer
+
+import android.annotation.SuppressLint
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.util.JsonReader
+import android.util.JsonToken
+import com.github.luben.zstd.ZstdInputStreamNoFinalizer
+import io.github.asm0dey.ankim.fsrs.PastReview
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromByteArray
+import kotlinx.serialization.protobuf.ProtoBuf
+import kotlinx.serialization.protobuf.ProtoNumber
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.util.zip.ZipFile
+
+/** [reason] is a sentence to show to the user. */
+class BadDeckFile(
+    val reason: String,
+) : Exception(reason)
+
+/** [name] has `::` between levels, as in "German::Nouns". [noteCount] leaves out the notes of subdecks. */
+data class AnkiDeck(
+    val id: Long,
+    val name: String,
+    val noteCount: Int,
+)
+
+data class AnkiNoteType(
+    val id: Long,
+    val name: String,
+    val isCloze: Boolean,
+    val fields: List<String>,
+    val templates: List<AnkiTemplate>,
+)
+
+data class AnkiTemplate(
+    val ord: Int,
+    val question: String,
+    val answer: String,
+)
+
+/** The type [noteTypeId] always exists, and [fields] has at least as many entries as that type. */
+data class AnkiNote(
+    val guid: String,
+    val noteTypeId: Long,
+    val fields: List<String>,
+    val cards: List<AnkiCard>,
+)
+
+/** [lastReviewAt] is in epoch milliseconds, null for a card without reviews. */
+data class AnkiCard(
+    val ord: Int,
+    val deckId: Long,
+    val history: List<PastReview>,
+    val lastReviewAt: Long?,
+)
+
+/**
+ * An `.apkg` or `.colpkg` file. The file is untrusted: whatever is wrong with it surfaces as [BadDeckFile], from
+ * [open], from [notes] and from reading the stream of [openMedia].
+ */
+class AnkiPackage private constructor(
+    private val zip: ZipFile,
+    private val directory: File,
+    private val database: SQLiteDatabase,
+    private val isCurrent: Boolean,
+    /** Media name to zip entry name. */
+    private val media: Map<String, String>,
+    val decks: List<AnkiDeck>,
+    val noteTypes: List<AnkiNoteType>,
+) : Closeable {
+    /** Notes with a card in one of these decks, oldest first, each with only its cards in these decks. */
+    fun notes(deckIds: Set<Long>): Sequence<AnkiNote> =
+        sequence {
+            val fieldCounts = noteTypes.associate { it.id to it.fields.size }
+            var after = Long.MIN_VALUE
+            while (true) {
+                // No cursor stays open while the caller works: one who stops halfway would never close it.
+                val page = readable { database.notePage(after) }
+                if (page.isEmpty()) break
+                val cards = readable { database.cards(page.first().id, page.last().id, deckIds) }
+                for (row in page) {
+                    val noteCards = cards[row.id] ?: continue
+                    val fieldCount = fieldCounts[row.typeId] ?: throw BadDeckFile(DAMAGED)
+                    val fields = row.fields.split(LEVEL)
+                    yield(AnkiNote(row.guid, row.typeId, fields + List(maxOf(0, fieldCount - fields.size)) { "" }, noteCards))
+                }
+                after = page.last().id
+            }
+        }
+
+    /** Null when the file has no media called [name]. */
+    fun openMedia(name: String): InputStream? =
+        media[name]?.let { zip.unpack(it, isCurrent, MAX_MEDIA, "A picture or sound in this deck is too large: $name") }
+
+    override fun close() {
+        try {
+            zip.use { database.close() }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    companion object {
+        /** Unpacks into a new directory inside [workDir], which [close] removes. */
+        fun open(
+            file: File,
+            workDir: File,
+        ): AnkiPackage =
+            readable {
+                val isZip = file.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
+                if (!isZip) throw BadDeckFile("This isn't an Anki deck file.")
+                val opened = ArrayDeque<Closeable>()
+                try {
+                    val zip = ZipFile(file).also(opened::addFirst)
+                    workDir.mkdirs()
+                    val directory = Files.createTempDirectory(workDir.toPath(), "anki").toFile()
+                    opened.addFirst { directory.deleteRecursively() }
+
+                    val version = zip.version()
+                    val isCurrent = version == CURRENT
+                    val database = zip.openDatabase(isCurrent, directory).also(opened::addFirst)
+                    val hasTables = database.checkTables()
+                    AnkiPackage(
+                        zip,
+                        directory,
+                        database,
+                        isCurrent,
+                        zip.media(isCurrent),
+                        database.decks(if (hasTables) database.deckNames() else database.oldDeckNames()),
+                        if (hasTables) database.noteTypes() else database.oldNoteTypes(),
+                    )
+                } catch (e: Throwable) {
+                    opened.forEach(Closeable::close)
+                    throw e
+                }
+            }
+    }
+}
+
+private const val DAMAGED = "This deck file is damaged or incomplete. Try to download or export it again."
+private const val TOO_LARGE = "This deck is too large."
+
+/** What Anki writes between deck levels and between fields. */
+private const val LEVEL = '\u001f'
+
+/** The version that introduced `collection.anki21b` and zstd. */
+private const val CURRENT = 3
+
+// AnkiWeb takes collections up to 300 MB and media files up to 100 MB.
+private const val MAX_DATABASE = 512L shl 20
+private const val MAX_MEDIA = 100L shl 20
+
+/** For lists that are held in memory as a whole: the media list, the decks, the note types. */
+private const val MAX_LIST = 8L shl 20
+
+/** For one value of the database: a note, or all note types as JSON. */
+private const val MAX_VALUE = 16 shl 20
+private const val MAX_ROWS = 100_000
+private const val MAX_PAGE_REVIEWS = 1_000_000
+
+private const val PAGE_NOTES = 500
+private const val PAGE_CHARS = 1_000_000
+
+/** Longer texts might not fit into Android's 2 MB cursor window, at up to 4 bytes per character. */
+private const val CURSOR_CHARS = 200_000
+private const val CHUNK_BYTES = 1 shl 20
+
+private const val MILLIS_PER_DAY = 86_400_000.0
+
+/** Everything that reads the file runs in here: SQLite, zip, zstd, JSON and protobuf each have their own exceptions. */
+private inline fun <T> readable(block: () -> T): T =
+    try {
+        block()
+    } catch (e: BadDeckFile) {
+        throw e
+    } catch (e: Exception) {
+        throw BadDeckFile(DAMAGED).apply { initCause(e) }
+    }
+
+@Serializable
+private class PackageMetadata(
+    @ProtoNumber(1) val version: Int = 0,
+)
+
+@Serializable
+private class MediaEntries(
+    @ProtoNumber(1) val entries: List<MediaEntry> = emptyList(),
+)
+
+@Serializable
+private class MediaEntry(
+    @ProtoNumber(1) val name: String = "",
+)
+
+@Serializable
+private class NoteTypeConfig(
+    @ProtoNumber(1) val kind: Int = 0,
+)
+
+@Serializable
+private class TemplateConfig(
+    @ProtoNumber(1) val question: String = "",
+    @ProtoNumber(2) val answer: String = "",
+)
+
+private inline fun <reified T> ByteArray.decode(): T = ProtoBuf.decodeFromByteArray(this)
+
+/** Gives out at most [limit] bytes, so that a small archive can't unpack into something huge. */
+private class LimitedInput(
+    private val source: InputStream,
+    private val limit: Long,
+    private val reason: String,
+) : InputStream() {
+    private var count = 0L
+
+    override fun read(): Int {
+        val byte = ByteArray(1)
+        return if (read(byte, 0, 1) < 0) -1 else byte[0].toInt() and 0xff
+    }
+
+    override fun read(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        val read = readable { source.read(buffer, offset, length) }
+        if (read > 0) count += read
+        if (count > limit) throw BadDeckFile(reason)
+        return read
+    }
+
+    override fun close() = source.close()
+}
+
+/** Null when there is no such entry. */
+private fun ZipFile.unpack(
+    entryName: String,
+    isZstd: Boolean,
+    limit: Long,
+    reason: String,
+): InputStream? =
+    readable {
+        val packed = getEntry(entryName)?.let(::getInputStream) ?: return null
+        // Not ZstdInputStream: Robolectric's Android 17 has a stub with that very name, which hides the library's.
+        LimitedInput(if (isZstd) ZstdInputStreamNoFinalizer(packed) else packed, limit, reason)
+    }
+
+private fun ZipFile.version(): Int {
+    val bytes = unpack("meta", false, MAX_LIST, DAMAGED)?.use { it.readBytes() } ?: return 0
+    val version = bytes.decode<PackageMetadata>().version
+    if (version > CURRENT) throw BadDeckFile("This deck was made by a newer version of Anki, which Ankim can't read yet.")
+    return version
+}
+
+// The suggested StorageManager also counts other apps' caches, which nobody clears for this unpacking.
+@SuppressLint("UsableSpace")
+private fun ZipFile.openDatabase(
+    isCurrent: Boolean,
+    directory: File,
+): SQLiteDatabase {
+    val free = directory.usableSpace / 2
+    val reason = if (free < MAX_DATABASE) "There isn't enough free space to unpack this deck." else TOO_LARGE
+    // Current files also have a `collection.anki2`, but its only note says to update Anki.
+    val names = if (isCurrent) listOf("collection.anki21b") else listOf("collection.anki21", "collection.anki2")
+    val packed =
+        names.firstNotNullOfOrNull { unpack(it, isCurrent, minOf(MAX_DATABASE, free), reason) }
+            ?: throw BadDeckFile("There is no Anki deck in this file.")
+    val file = File(directory, "collection.db")
+    packed.use { Files.copy(it, file.toPath()) }
+    val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+    // The default handler for corrupt files deletes them and logs. This one leaves it to the exception.
+    return SQLiteDatabase.openDatabase(file.path, null, flags) {}
+}
+
+private fun ZipFile.media(isCurrent: Boolean): Map<String, String> {
+    val list = unpack("media", isCurrent, MAX_LIST, TOO_LARGE)?.use { it.readBytes() } ?: return emptyMap()
+    return buildMap {
+        if (isCurrent) {
+            list.decode<MediaEntries>().entries.forEachIndexed { index, entry -> put(entry.name, "$index") }
+        } else {
+            list.json().forEachKey { put(nextString(), it) }
+        }
+    }
+}
+
+private fun ByteArray.json() = JsonReader(inputStream().reader())
+
+private inline fun JsonReader.forEachKey(block: JsonReader.(String) -> Unit) {
+    beginObject()
+    while (hasNext()) block(nextName())
+    endObject()
+}
+
+private inline fun <T> JsonReader.list(element: JsonReader.() -> T): List<T> =
+    buildList {
+        beginArray()
+        while (hasNext()) add(element())
+        endArray()
+    }
+
+/** The rows of a query whose result has to fit in memory. */
+private inline fun <T> SQLiteDatabase.rows(
+    sql: String,
+    limit: Int = MAX_ROWS,
+    row: (Cursor) -> T,
+): List<T> =
+    rawQuery("$sql LIMIT ${limit + 1}", null).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(row(cursor))
+            if (size > limit) throw BadDeckFile(TOO_LARGE)
+        }
+    }
+
+/** One value of any length, in pieces that fit into a cursor window. [from] is the query after FROM, for one row. */
+private fun SQLiteDatabase.value(
+    column: String,
+    from: String,
+): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    do {
+        val sql = "SELECT substr(CAST($column AS BLOB), ${bytes.size() + 1}, $CHUNK_BYTES) FROM $from"
+        val chunk = rows(sql, limit = 1) { it.getBlob(0) }.single() ?: ByteArray(0)
+        bytes.write(chunk)
+        if (bytes.size() > MAX_VALUE) throw BadDeckFile(TOO_LARGE)
+    } while (chunk.size == CHUNK_BYTES)
+    return bytes.toByteArray()
+}
+
+/** Tells whether decks and note types have tables of their own, as in current files. */
+private fun SQLiteDatabase.checkTables(): Boolean {
+    // A view could be an endless query, so only real tables will do. Those have a root page.
+    val tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND rootpage > 0") { it.getString(0) }
+    if (!tables.containsAll(listOf("col", "notes", "cards", "revlog"))) throw BadDeckFile(DAMAGED)
+    return tables.containsAll(listOf("notetypes", "fields", "templates", "decks"))
+}
+
+// Android doesn't have the `unicase` collation that the names in these tables use. An index on a name would need it,
+// hence NOT INDEXED, and nothing here may sort, compare or filter by name.
+
+private fun SQLiteDatabase.checkSize(
+    table: String,
+    column: String,
+) {
+    val size = rows("SELECT total(length($column)) FROM $table NOT INDEXED", limit = 1) { it.getLong(0) }.single()
+    if (size > MAX_LIST) throw BadDeckFile(TOO_LARGE)
+}
+
+private fun SQLiteDatabase.deckNames(): Map<Long, String> {
+    checkSize("decks", "name")
+    return rows("SELECT id, name FROM decks NOT INDEXED") { it.getLong(0) to it.getString(1).replace("$LEVEL", "::") }.toMap()
+}
+
+private fun SQLiteDatabase.noteTypes(): List<AnkiNoteType> {
+    checkSize("notetypes", "name")
+    checkSize("fields", "name")
+    checkSize("templates", "config")
+    val fields =
+        rows("SELECT ntid, name FROM fields NOT INDEXED ORDER BY ntid, ord") { it.getLong(0) to it.getString(1) }
+            .groupBy({ it.first }, { it.second })
+    val templates =
+        rows("SELECT ntid, ord FROM templates NOT INDEXED ORDER BY ntid, ord") { it.getLong(0) to it.getInt(1) }
+            .groupBy({ it.first }) { (type, ord) ->
+                val config = value("config", "templates WHERE ntid = $type AND ord = $ord").decode<TemplateConfig>()
+                AnkiTemplate(ord, config.question, config.answer)
+            }
+    return rows("SELECT id, name FROM notetypes NOT INDEXED") { it.getLong(0) to it.getString(1) }.map { (id, name) ->
+        val isCloze = value("config", "notetypes WHERE id = $id").decode<NoteTypeConfig>().kind == 1
+        AnkiNoteType(id, name, isCloze, fields[id].orEmpty(), templates[id].orEmpty())
+    }
+}
+
+private fun SQLiteDatabase.oldDeckNames(): Map<Long, String> =
+    buildMap {
+        value("decks", "col").json().forEachKey { id ->
+            forEachKey { key -> if (key == "name") put(id.toLong(), nextString()) else skipValue() }
+        }
+    }
+
+private fun SQLiteDatabase.oldNoteTypes(): List<AnkiNoteType> =
+    buildList { value("models", "col").json().forEachKey { add(oldNoteType(it.toLong())) } }
+
+private fun JsonReader.oldNoteType(id: Long): AnkiNoteType {
+    var name = ""
+    var isCloze = false
+    var fields = emptyList<String>()
+    var templates = emptyList<Map<String, String>>()
+    forEachKey { key ->
+        when (key) {
+            "name" -> name = nextString()
+            "type" -> isCloze = nextInt() == 1
+            "flds" -> fields = list { strings("name").getValue("name") }
+            "tmpls" -> templates = list { strings("qfmt", "afmt") }
+            else -> skipValue()
+        }
+    }
+    return AnkiNoteType(
+        id,
+        name,
+        isCloze,
+        fields,
+        templates.mapIndexed { ord, it -> AnkiTemplate(ord, it.getValue("qfmt"), it.getValue("afmt")) },
+    )
+}
+
+private fun JsonReader.strings(vararg keys: String): Map<String, String> =
+    buildMap { forEachKey { if (it in keys && peek() == JsonToken.STRING) put(it, nextString()) else skipValue() } }
+
+/** A card in a filtered deck belongs to the deck it came from. */
+private const val HOME_DECK = "CASE WHEN odid != 0 THEN odid ELSE did END"
+
+private fun SQLiteDatabase.decks(names: Map<Long, String>): List<AnkiDeck> {
+    val counts =
+        rows("SELECT $HOME_DECK, count(DISTINCT nid) FROM cards GROUP BY 1") { it.getLong(0) to it.getInt(1) }.toMap()
+    return names.map { (id, name) -> AnkiDeck(id, name, counts[id] ?: 0) }
+}
+
+private class NoteRow(
+    val id: Long,
+    val guid: String,
+    val typeId: Long,
+    val fields: String,
+)
+
+/** The next notes after the one with the id [after], fewer than [PAGE_NOTES] when they are long. */
+private fun SQLiteDatabase.notePage(after: Long): List<NoteRow> {
+    val sql =
+        "SELECT id, guid, mid, CASE WHEN length(flds) <= $CURSOR_CHARS THEN flds END FROM notes " +
+            "WHERE id > $after ORDER BY id LIMIT $PAGE_NOTES"
+    return rawQuery(sql, null).use { cursor ->
+        buildList {
+            var chars = 0
+            while (chars < PAGE_CHARS && cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                val fields = cursor.getString(3) ?: value("flds", "notes WHERE id = $id").decodeToString()
+                add(NoteRow(id, cursor.getString(1), cursor.getLong(2), fields))
+                chars += fields.length
+            }
+        }
+    }
+}
+
+/** The cards in [deckIds] of the notes from [first] to [last], by note. */
+private fun SQLiteDatabase.cards(
+    first: Long,
+    last: Long,
+    deckIds: Set<Long>,
+): Map<Long, List<AnkiCard>> {
+    val range = "nid BETWEEN $first AND $last"
+    val histories = HashMap<Long, MutableList<PastReview>>()
+    val lastReviews = HashMap<Long, Long>()
+    // Ease 0 and the types from 4 up are cards moved or reset by hand, not reviews.
+    val reviews =
+        "SELECT cid, id, ease FROM revlog WHERE cid IN (SELECT id FROM cards WHERE $range) " +
+            "AND ease BETWEEN 1 AND 4 AND type < 4 ORDER BY id"
+    rows(reviews, MAX_PAGE_REVIEWS) {
+        val card = it.getLong(0)
+        val at = it.getLong(1)
+        val previous = lastReviews.put(card, at) ?: at
+        val days = (at.toDouble() - previous.toDouble()) / MILLIS_PER_DAY
+        histories.getOrPut(card, ::mutableListOf) += PastReview(it.getInt(2), days.toFloat())
+    }
+    return rows("SELECT id, nid, ord, $HOME_DECK FROM cards WHERE $range ORDER BY nid, ord") {
+        val id = it.getLong(0)
+        it.getLong(1) to AnkiCard(it.getInt(2), it.getLong(3), histories[id].orEmpty(), lastReviews[id])
+    }.filter { (_, card) -> card.deckId in deckIds }.groupBy({ it.first }, { it.second })
+}
