@@ -7,11 +7,12 @@ use fsrs::{
     MemoryState, compute_parameters,
 };
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JFloatArray, JIntArray, JObject};
+use jni::objects::{JFloatArray, JIntArray, JLongArray, JObject};
 use jni::sys::{jfloat, jint};
 use jni::{Env, EnvUnowned, jni_mangle};
 
 const DESIRED_RETENTION: f32 = 0.9;
+const MILLIS_PER_DAY: f64 = 86_400_000.0;
 
 #[derive(Debug)]
 enum Error {
@@ -120,30 +121,25 @@ pub extern "system" fn recall<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// All cards' reviews back to back; `lengths` says how many belong to each card.
+/// All cards' reviews back to back; `lengths` says how many belong to each card. `at` is in epoch
+/// milliseconds.
 #[jni_mangle("io.github.asm0dey.ankim.fsrs.FsrsNative")]
 pub extern "system" fn tune<'local>(
     mut env: EnvUnowned<'local>,
     _this: JObject<'local>,
+    at: JLongArray<'local>,
     ratings: JIntArray<'local>,
-    days: JFloatArray<'local>,
     lengths: JIntArray<'local>,
 ) -> JFloatArray<'local> {
     env.with_env(|env| -> Result<_> {
-        let reviews = reviews(env, &ratings, &days)?;
-        let mut rest = &reviews[..];
-        let mut train_set = Vec::new();
-        let mut card_ids = Vec::new();
-        for (card_id, length) in (0i64..).zip(ints(env, &lengths)?) {
-            let (card, others) = rest.split_at(length as usize);
-            rest = others;
-            for end in 2..=card.len() {
-                train_set.push(FSRSItem {
-                    reviews: card[..end].to_vec(),
-                });
-                card_ids.push(card_id);
-            }
-        }
+        let mut times = vec![0; at.len(env)?];
+        at.get_region(env, 0, &mut times)?;
+        let mut reviews = times.into_iter().zip(ints(env, &ratings)?);
+        let cards: Vec<Vec<(i64, i32)>> = ints(env, &lengths)?
+            .into_iter()
+            .map(|length| reviews.by_ref().take(length as usize).collect())
+            .collect();
+        let (train_set, card_ids) = training_set(cards)?;
         let parameters = compute_parameters(ComputeParametersInput {
             train_set,
             card_ids: Some(card_ids),
@@ -175,19 +171,49 @@ fn scheduled<'local>(
     )
 }
 
-/// The crate silently clamps or skips ratings outside 1..=4, so they are refused here.
+/// Every prefix of at least two reviews of every card, with its card's id. FSRS-7 weighs items by
+/// position, so they go by the time of their last review. It also batches cards by id, so ids come
+/// from the histories themselves, not from the order the caller listed the cards in.
+fn training_set(mut cards: Vec<Vec<(i64, i32)>>) -> Result<(Vec<FSRSItem>, Vec<i64>)> {
+    for card in &mut cards {
+        card.sort();
+    }
+    cards.sort();
+    let mut items = Vec::new();
+    for (card_id, card) in (0i64..).zip(cards) {
+        let mut previous = card.first().map_or(0, |&(at, _)| at);
+        let mut reviews = Vec::new();
+        for (at, rating) in card {
+            let days = (at - previous) as f64 / MILLIS_PER_DAY;
+            reviews.push(review(rating, days as f32)?);
+            previous = at;
+            if reviews.len() >= 2 {
+                let reviews = reviews.clone();
+                items.push((at, card_id, FSRSItem { reviews }));
+            }
+        }
+    }
+    items.sort_by_key(|&(at, card_id, _)| (at, card_id));
+    Ok(items.into_iter().map(|(_, id, item)| (item, id)).unzip())
+}
+
 fn reviews(env: &Env, ratings: &JIntArray, days: &JFloatArray) -> Result<Vec<FSRSReview>> {
     ints(env, ratings)?
         .into_iter()
         .zip(floats(env, days)?)
-        .map(|(rating, delta_t)| match rating {
-            1..=4 => Ok(FSRSReview {
-                rating: rating as u32,
-                delta_t,
-            }),
-            _ => Err(FSRSError::InvalidInput.into()),
-        })
+        .map(|(rating, delta_t)| review(rating, delta_t))
         .collect()
+}
+
+/// The crate silently clamps or skips ratings outside 1..=4, so they are refused here.
+fn review(rating: i32, delta_t: f32) -> Result<FSRSReview> {
+    match rating {
+        1..=4 => Ok(FSRSReview {
+            rating: rating as u32,
+            delta_t,
+        }),
+        _ => Err(FSRSError::InvalidInput.into()),
+    }
 }
 
 fn floats(env: &Env, array: &JFloatArray) -> Result<Vec<f32>> {

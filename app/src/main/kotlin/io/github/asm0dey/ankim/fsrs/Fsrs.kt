@@ -28,6 +28,12 @@ data class PastReview(
     val daysSincePrevious: Float,
 )
 
+/** A review for [Fsrs.tune]. [at] is in epoch milliseconds; [rating] is 1 to 4, as in Anki. */
+data class DatedReview(
+    val at: Long,
+    val rating: Int,
+)
+
 /** The FSRS-7 scheduler. Empty [parameters] mean the library defaults. Bad input throws a [RuntimeException]. */
 class Fsrs(
     private val parameters: FloatArray = floatArrayOf(),
@@ -53,11 +59,16 @@ class Fsrs(
         /**
          * Parameters fitted to these review histories, one list per card. Slow: keep it off the main thread.
          *
-         * FSRS weighs later items far more than earlier ones, so put the most recently studied cards last.
+         * Recent reviews count far more than old ones. That goes by [DatedReview.at]: neither the order of the
+         * cards nor the order of a card's reviews matters.
          */
-        fun tune(cards: List<List<PastReview>>): FloatArray {
+        fun tune(cards: List<List<DatedReview>>): FloatArray {
             val reviews = cards.flatten()
-            return FsrsNative.tune(reviews.ratings(), reviews.days(), IntArray(cards.size) { cards[it].size })
+            return FsrsNative.tune(
+                LongArray(reviews.size) { reviews[it].at },
+                IntArray(reviews.size) { reviews[it].rating },
+                IntArray(cards.size) { cards[it].size },
+            )
         }
     }
 }
@@ -96,8 +107,8 @@ private object FsrsNative {
     ): Float
 
     external fun tune(
+        at: LongArray,
         ratings: IntArray,
-        days: FloatArray,
         lengths: IntArray,
     ): FloatArray
 }

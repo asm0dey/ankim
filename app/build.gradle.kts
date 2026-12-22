@@ -58,6 +58,13 @@ android {
         }
     }
 
+    buildTypes {
+        debug {
+            // Installs beside the app the user studies with: connected tests uninstall what they tested.
+            applicationIdSuffix = ".debug"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
