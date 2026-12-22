@@ -110,9 +110,9 @@ Flip covers every track as simple question-and-answer cards; a gap card shows th
 - **Decided:** 15 minutes on a normal weekday, adjustable. Assumed to be for this app alone, with their Duolingo streak continuing separately.
 - **Call:** a session aims for 4 minutes, sized from the user's own recent answer times, starting at 20 exercises.
 - **Call:** one session keeps Kurt safe; the 15 minutes are the plan for the day, about four sessions. After the first, the end screen says Kurt is safe and how many sessions are left in the plan, without pressure.
-- **Call:** new items start at 9 a day. The limit then follows the room that reviews leave in the minutes actually studied over the last 14 days, up to the chosen 15 (decided): whoever answers fast and right gets more new items, whoever forgets gets fewer, and no backlog grows. Simulated at 12 seconds an answer: about 14 a day for a strong learner, 13 falling to 6 for an average one, 8 falling to 2 for a weak one.
+- **Call:** new items start at 9 a day. The limit then follows the room that reviews leave in the minutes actually studied over the last 14 days, up to the chosen 15 (decided): whoever answers fast and right gets more new items, whoever forgets gets fewer, and no backlog grows. Simulated with the real app over 120 days, 12 seconds an answer: 18 to 23 new exercises a day for a strong learner, 12 falling to 9 for an average one, 8 falling to 4 for one who forgets a lot; never more than 38 reviews due.
 - **After a break:** the app never shows a total of overdue cards. It fills a normal session with the due cards that gain most from review now and spreads the rest over the following days. New items pause while more than two days' worth of reviews is waiting, and resume below one day's worth (call).
-- With nothing due, a session offers new words, then early reviews of the weakest cards.
+- With nothing due, a session offers new words, then early reviews of the weakest cards, but never cards marked as known.
 - A day runs from 04:00 to 04:00 local time (call).
 
 ### Kurt
