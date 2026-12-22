@@ -9,3 +9,5 @@ build/
 *.apk
 *.so
 rust/**/target/
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,47 @@
+Ankim includes the work of others.
+
+German nouns (app/src/main/assets/nouns.tsv.gz)
+
+  The genders and plurals of German nouns come from Wiktionary, https://en.wiktionary.org,
+  by its contributors, under the Creative Commons Attribution-ShareAlike 4.0 International
+  licence (CC BY-SA 4.0): https://creativecommons.org/licenses/by-sa/4.0/
+
+  The data was extracted by Wiktextract (https://github.com/tatuylonen/wiktextract) and
+  published at https://kaikki.org/dictionary/German/.
+
+  Changes: the data was filtered to nouns, their genders and their plurals. Rare, dated and
+  regional genders were removed, and so were nouns whose gender was not clear. The script that
+  does this is tools/build_nouns.py.
+
+  The resulting file, nouns.tsv.gz, is available under the same licence, CC BY-SA 4.0.
+
+fsrs 7.0.0 (https://github.com/open-spaced-repetition/fsrs-rs)
+
+BSD 3-Clause License
+
+Copyright (c) 2023, Open Spaced Repetition
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
