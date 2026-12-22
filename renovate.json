@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "vulnerabilityAlerts": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest", "bump"],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Java in .sdkmanrc, looked up in SDKMAN's own candidate list so Renovate only proposes identifiers sdk install (and mise) accept.",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.sdkmanrc$/"],
+      "matchStrings": ["(?<depName>java)=(?<currentValue>\\S+)"],
+      "datasourceTemplate": "custom.sdkman",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\+(?<revision>\\d+))?(?<compatibility>-librca)$"
+    },
+    {
+      "description": "The NDK in the version catalog, where the Gradle manager skips it because no library uses it.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^gradle/libs\\.versions\\.toml$/"],
+      "matchStrings": ["(?<depName>ndk) = \"(?<currentValue>[^\"]+)\""],
+      "datasourceTemplate": "custom.android-sdk",
+      "versioningTemplate": "loose"
+    }
+  ],
+  "customDatasources": {
+    "sdkman": {
+      "description": "SDKMAN answers with one comma-separated line; split it into one release per identifier.",
+      "defaultRegistryUrlTemplate": "https://api.sdkman.io/2/candidates/{{packageName}}/linuxx64/versions/all",
+      "format": "plain",
+      "transformTemplates": [
+        "{ \"releases\": $map($split(releases[0].version, \",\"), function($v) { { \"version\": $v } }) }"
+      ]
+    },
+    "android-sdk": {
+      "description": "Google's SDK package list is XML, read here as plain lines. A <micro> followed by <preview> is a release candidate, so it doesn't match.",
+      "defaultRegistryUrlTemplate": "https://dl.google.com/android/repository/repository2-3.xml",
+      "format": "plain",
+      "transformTemplates": [
+        "{ \"releases\": [$map($match($join(releases.version, \"\"), /path=\"ndk;([0-9.]+)\">\\s*<type-details[^>]*>\\s*<revision>\\s*<major>\\d+<\\/major>\\s*<minor>\\d+<\\/minor>\\s*<micro>\\d+<\\/micro>\\s*<\\/revision>/), function($m) { { \"version\": $m.groups[0] } })] }"
+      ]
+    }
+  }
+}

@@ -1,0 +1,44 @@
+# Tool versions for local dev. Renovate bumps these.
+# Java lives in .sdkmanrc so sdkman users (sdkman_auto_env) and mise read one pin.
+# Gradle is not here: ./gradlew pins it. The NDK is in gradle/libs.versions.toml, because AGP needs it too.
+# android-sdk (cmdline-tools only) exports ANDROID_HOME, so no local.properties sdk.dir is needed under mise.
+[settings]
+idiomatic_version_file_enable_tools = ["java"]
+
+[tools]
+android-sdk = "23.0"
+rust = "1.100.1"
+"cargo:cargo-ndk" = "4.1.2"
+
+[env]
+# compileSdk 37 (app/build.gradle.kts) and AGP 9.4.1's default build-tools
+# (ToolsRevisionUtils.DEFAULT_BUILD_TOOLS_REVISION). Bump with AGP.
+ANDROID_SDK_PACKAGES = "platforms/android-37.0 build-tools/36.0.0 platform-tools"
+
+# Thin wrappers: the commands themselves live in Gradle.
+[tasks.setup]
+description = "Install Rust targets, Android SDK packages and the NDK"
+run = [
+  "rustup target add aarch64-linux-android x86_64-linux-android",
+  "android sdk install $ANDROID_SDK_PACKAGES ndk/$(sed -n 's/^ndk = \"\\(.*\\)\"$/\\1/p' gradle/libs.versions.toml)",
+]
+
+[tasks.test]
+description = "Unit tests"
+run = "./gradlew testDebugUnitTest"
+
+[tasks.test-device]
+description = "Instrumented tests; set ANDROID_SERIAL when more than one device is connected"
+run = "./gradlew connectedDebugAndroidTest"
+
+[tasks.check]
+description = "Full gate: formatting, lint, unit tests"
+run = "./gradlew spotlessCheck lint testDebugUnitTest"
+
+[tasks.format]
+description = "Apply formatting"
+run = "./gradlew spotlessApply"
+
+[tasks.build]
+description = "Assemble the debug APK"
+run = "./gradlew assembleDebug"
