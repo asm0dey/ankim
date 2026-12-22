@@ -25,6 +25,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -429,7 +430,7 @@ class SessionRunnerTest {
         }
         repeat(60) { at ->
             study.word(decks.first(), "das Schwache$at", 200 + at, extras) { track ->
-                if (track.kind == TrackKind.UNDERSTAND) track.studied(s90 = 1f).copy(imported = true) else track
+                if (track.kind == TrackKind.UNDERSTAND) track.studied(s90 = 2.9f).copy(imported = true) else track
             }
         }
     }
@@ -457,14 +458,14 @@ class SessionRunnerTest {
                     (sessions to dao.startedSince(dayStart)).also { clock.now = Instant.ofEpochMilli(dayStart + DAY) }
                 }
 
-            days[0] shouldBe (listOf(5, 1, 0) to Started(3, 3))
-            // Each day begins with what waited longer.
-            days[1] shouldBe (listOf(5, 2, 0) to Started(4, 3))
-            days[2] shouldBe (listOf(5, 4, 0) to Started(4, 5))
+            // So many follow-ups wait that two of them come after each new item, also from one day to the next.
+            days[0] shouldBe (listOf(5, 1, 0) to Started(2, 4))
+            days[1] shouldBe (listOf(5, 2, 0) to Started(3, 4))
+            days[2] shouldBe (listOf(5, 4, 0) to Started(3, 6))
         }
 
     @Test
-    fun `with one new track a day new items and follow-ups alternate, and so do decks`() =
+    fun `with one new track a day new items and follow-ups take turns, and so do decks`() =
         runBlocking<Unit> {
             val decks = listOf(study.deck("A"), study.deck("B"))
             everythingWaits(*decks.toLongArray())
@@ -492,8 +493,8 @@ class SessionRunnerTest {
                     dao.startedSince(dayStart) to lastNewItem
                 }
 
-            days.map { it.first } shouldBe List(4) { listOf(Started(1, 0), Started(0, 1)) }.flatten()
-            days.map { it.second } shouldBe List(2) { listOf(decks[0], decks[0], decks[1], decks[1]) }.flatten()
+            days.map { it.first } shouldBe List(8) { if (it % 3 == 0) Started(1, 0) else Started(0, 1) }
+            days.map { it.second } shouldBe List(8) { decks[it / 3 % 2] }
         }
 
     @Test
@@ -840,9 +841,16 @@ class SessionRunnerTest {
             study.db.openHelper.writableDatabase
                 .execSQL("UPDATE Deck SET enabled = 1")
             // The known ones come much later.
-            dao.plannedReviews(now) shouldBe dao.dueTracks(now).size
-            dao.plannedReviews(now + 14 * DAY) shouldBe 8
-            dao.plannedReviews(now + 80 * DAY) shouldBe 8 + 6
+            dao.plannedReviews(now + 14 * DAY, days = 1) shouldBe 8f
+            dao.plannedReviews(now + 80 * DAY, days = 1) shouldBe 8f + 6
+            // Each comes back several times, but never more than once a day.
+            val s90 = (dao.dueTracks(now) + dao.earlyTracks(now)).map { it.track.s90 }
+            s90 shouldHaveSize 8
+            dao.plannedReviews(now + 14 * DAY, days = 14) shouldBe
+                (s90.sumOf { (14.0 / it).coerceIn(1.0, 14.0) }.toFloat() plusOrMinus 0.01f)
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Track SET s90 = 0.001 WHERE s90 < 20")
+            dao.plannedReviews(now + 14 * DAY, days = 14) shouldBe 8f * 14
         }
 
     @Test
@@ -850,13 +858,37 @@ class SessionRunnerTest {
         runBlocking<Unit> {
             study.words(study.deck("A"), 600) { if (it.kind == TrackKind.UNDERSTAND) it.studied(late = -5).copy(imported = true) else it }
             val runner = study.runner()
-            repeat(4) {
-                runner.finishAll(runner.startOrResume(Mode.FLIP))
-                runner.finish()
-            }
-            // 75 answers a day without 600 / 14, and 4 for each new track.
-            dao.startedSince(0) shouldBe Started(0, 8)
+            runner.finishAll(runner.startOrResume(Mode.FLIP))
+            // 75 answers a day without 600 / 9 for those that come back every 9 days, and 4 for each new track.
+            dao.startedSince(0) shouldBe Started(0, 2)
         }
+
+    /** 400 words that come back every 9 days, and 100 answers today, this many to a visit. */
+    private suspend fun startedAfter(
+        rating: Rating,
+        perVisit: Int,
+    ): Started {
+        val words =
+            study.words(study.deck("A"), 400) { if (it.kind == TrackKind.UNDERSTAND) it.studied(late = -5).copy(imported = true) else it }
+        val track = study.track(words[0], TrackKind.UNDERSTAND).id
+        val answers =
+            List(100) { Review(trackId = track, at = now, rating = rating, durationMs = 12_000, sessionId = 100L + it / perVisit) }
+        dao.recordAnswers(answers, emptyList())
+        val runner = study.runner()
+        runner.finishAll(runner.startOrResume(Mode.FLIP))
+        return dao.startedSince(0)
+    }
+
+    // The words take 400 / 9 of 75 answers a day.
+
+    @Test
+    fun `whoever is mostly right gets more new items`() = runBlocking<Unit> { startedAfter(GOOD, perVisit = 1) shouldBe Started(0, 9) }
+
+    @Test
+    fun `whoever is often wrong gets fewer`() = runBlocking<Unit> { startedAfter(AGAIN, perVisit = 1) shouldBe Started(0, 7) }
+
+    @Test
+    fun `answers repeated within a session take room, too`() = runBlocking<Unit> { startedAfter(GOOD, perVisit = 2) shouldBe Started(0, 1) }
 
     @Test
     fun `good results bring more new items, but not in the first week`() =
@@ -876,5 +908,87 @@ class SessionRunnerTest {
             started.take(7) shouldBe List(7) { 9 }
             started[7] shouldBe 11
             started.drop(14).average() shouldBeGreaterThan 11.0
+        }
+
+    @Test
+    fun `known items are no early reviews, but are asked when they are due`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 12)
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE)
+            repeat(10) { runner.know() }
+            // The other two are answered, and fill the next session alone.
+            runner.finishAll(runner.switchMode(Mode.PRACTICE)) shouldHaveSize 2
+            runner.finish()
+            runner.startOrResume(Mode.PRACTICE).total shouldBe 2
+            runner.finishAll(runner.switchMode(Mode.PRACTICE))
+            runner.finish()
+
+            clock.pass(Duration.ofDays(70))
+            val back = runner.startOrResume(Mode.PRACTICE)
+            back.total shouldBe 12
+            runner.finishAll(back)
+            runner.finish()
+            // From then on they are like any other.
+            dao.earlyTracks(now) shouldHaveSize 12
+        }
+
+    @Test
+    fun `minutes above the chosen ones neither raise the limit nor put off the pause`() =
+        runBlocking<Unit> {
+            val deck = study.deck("A")
+            // 151 are due, just above what 15 minutes allow in two days.
+            val words = study.words(deck, 170) { if (it.kind == TrackKind.UNDERSTAND) it.studied().copy(imported = true) else it }
+            for (item in words.take(19)) {
+                val track = study.track(item, TrackKind.UNDERSTAND).copy(dueAt = now + 90 * DAY)
+                dao.updateTracks(listOf(track))
+            }
+            study.words(study.deck("New"), 9)
+            // An hour a day.
+            val track = study.track(words[0], TrackKind.UNDERSTAND)
+            dao.recordAnswers(
+                List(
+                    14 * 300,
+                ) { Review(trackId = track.id, at = now - (14 - it / 300) * DAY, rating = GOOD, durationMs = 12_000, sessionId = 0) },
+                emptyList(),
+            )
+
+            study.runner().startOrResume(Mode.PRACTICE)
+
+            study.settings.newItemsPaused
+                .first()
+                .shouldBeTrue()
+        }
+
+    @Test
+    fun `the last answers tell how often a track is asked in a session, and how many reviews are right`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 60)
+            val runner = study.runner()
+            dao.answersPerVisit() shouldBe 1f
+            dao.rightShare().shouldBeNull()
+
+            var state = runner.startOrResume(Mode.PRACTICE)
+            repeat(20) { state = runner.know() }
+            val first = state.trackId
+            runner.wrong()
+            state = runner.right()
+            while (state.trackId != first) state = runner.right()
+            runner.wrong()
+            runner.right()
+            // 11 answers for 9 tracks. The two after the first wrong one are reviews.
+            dao.answersPerVisit() shouldBe (11 / 9f plusOrMinus 0.001f)
+            dao.rightShare().shouldBeNull()
+
+            val track = dao.studyTracks(listOf(first)).single().track
+            val answer = { rating: Rating -> Review(trackId = first, at = now, rating = rating, durationMs = 1, sessionId = 99) }
+            repeat(47) { dao.recordAnswer(answer(GOOD), track) }
+            dao.rightShare().shouldBeNull()
+            dao.recordAnswer(answer(Rating.HARD), track)
+            dao.rightShare().shouldNotBeNull() shouldBe (0.98f plusOrMinus 0.001f)
+            // Only the last 200 count.
+            repeat(200) { dao.recordAnswer(answer(AGAIN), track) }
+            dao.rightShare() shouldBe 0f
+            dao.answersPerVisit() shouldBe 200f
         }
 }

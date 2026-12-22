@@ -8,6 +8,7 @@ import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Review
 import io.github.asm0dey.ankim.data.Session
 import io.github.asm0dey.ankim.data.Settings
+import io.github.asm0dey.ankim.data.Started
 import io.github.asm0dey.ankim.data.StudyTrack
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
@@ -216,20 +217,23 @@ class SessionRunner(
         val load =
             Load(
                 secondsPerAnswer = secondsPerAnswer(dao.lastDurations(TIMED_ANSWERS)),
-                minutesPerDay = minutesPerDay ?: target.toFloat(),
+                minutesPerDay = minutesPerDay?.coerceAtMost(target.toFloat()) ?: target.toFloat(),
                 dueCount = due.size,
                 newToday = started.newItems + started.followUps,
-                plannedPerDay = dao.plannedReviews(nowMs + PLANNED_DAYS * MILLIS_PER_DAY.toLong()) / PLANNED_DAYS.toFloat(),
+                plannedPerDay =
+                    dao.plannedReviews(nowMs + PLANNED_DAYS * MILLIS_PER_DAY.toLong(), PLANNED_DAYS) / PLANNED_DAYS * dao.answersPerVisit(),
                 startedPerDay = if (minutesPerDay == null) 0f else dao.startedPerDay(today.toEpochDay(), STARTED_DAYS),
+                rightShare = dao.rightShare(),
             )
         val wasPaused = settings.newItemsPaused.first()
         val isPaused = pauseNewItems(wasPaused, load)
         if (isPaused != wasPaused) settings.setNewItemsPaused(isPaused)
-        val limit = if (isPaused) 0 else newItemLimit(load, target)
+        val limit = if (isPaused) 0 else newItemLimit(load)
 
         val fresh = if (limit > load.newToday) freshInTurns(dayStart) else emptyList()
         // Without the starts of today, or else it would change from session to session.
-        val followUpFirst = isFollowUpNext(dao.lastStarts(before = dayStart))
+        val perNewItem = followUpsPerNewItem(fresh.count { it.isFollowUp }, limit)
+        val before = startedBefore(dao.lastWereFollowUps(dayStart), perNewItem)
         val size = sessionSize(load)
 
         fun pick(early: List<DueTrack>) =
@@ -239,8 +243,8 @@ class SessionRunner(
                 early,
                 size,
                 limit - load.newToday,
-                started.newItems - started.followUps,
-                followUpFirst,
+                Started(before.newItems + started.newItems, before.followUps + started.followUps),
+                perNewItem,
             )
         // There can be thousands of early ones, so they are only read when there is room.
         return pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs).withRecall())

@@ -111,8 +111,13 @@ abstract class AnkimDao {
     @Query("$STUDY_TRACKS AND Track.dueAt <= :now")
     abstract suspend fun dueTracks(now: Long): List<StudyTrack>
 
-    /** Studied tracks whose time hasn't come yet. */
-    @Query("$STUDY_TRACKS AND Track.dueAt > :now")
+    /** Studied tracks whose time hasn't come yet, without those that were known and not asked since. */
+    @Query(
+        """
+        $STUDY_TRACKS AND Track.dueAt > :now
+        AND NOT EXISTS (SELECT 1 FROM Review WHERE trackId = Track.id AND rating = 'EASY' AND at = Track.lastReviewAt)
+        """,
+    )
     abstract suspend fun earlyTracks(now: Long): List<StudyTrack>
 
     /** Queued tracks that were never studied, without those of items that already began one since [dayStart]. */
@@ -166,10 +171,10 @@ abstract class AnkimDao {
         """
         SELECT Item.deckId, $IS_FOLLOW_UP AS isFollowUp, max(Track.startedAt) AS at
         FROM Track JOIN Item ON Item.id = Track.itemId
-        WHERE Track.startedAt < :before AND $IS_LEARNED GROUP BY Item.deckId, isFollowUp
+        WHERE Track.startedAt IS NOT NULL AND $IS_LEARNED GROUP BY Item.deckId, isFollowUp
         """,
     )
-    abstract suspend fun lastStarts(before: Long = Long.MAX_VALUE): List<LastStart>
+    abstract suspend fun lastStarts(): List<LastStart>
 
     @Query(
         """
@@ -179,6 +184,36 @@ abstract class AnkimDao {
         """,
     )
     abstract suspend fun startedSince(since: Long): Started
+
+    /** Whether the last two tracks that were started before then are follow-ups, the latest first. */
+    @Query(
+        """
+        SELECT $IS_FOLLOW_UP FROM Track JOIN Item ON Item.id = Track.itemId
+        WHERE Track.startedAt < :before AND $IS_LEARNED ORDER BY Track.startedAt DESC LIMIT 2
+        """,
+    )
+    abstract suspend fun lastWereFollowUps(before: Long): List<Boolean>
+
+    /** Among the last 200 reviews, without the first answers for each track and those for known items. Null for under 50. */
+    @Query(
+        """
+        SELECT CASE WHEN count(*) >= 50 THEN avg(rating != 'AGAIN') END FROM (
+            SELECT Review.rating FROM Review JOIN Track ON Track.id = Review.trackId
+            WHERE Review.rating != 'EASY' AND Review.at > Track.startedAt ORDER BY Review.id DESC LIMIT 200
+        )
+        """,
+    )
+    abstract suspend fun rightShare(): Float?
+
+    /** How often a track was asked in a session, from the last 200 answers. */
+    @Query(
+        """
+        SELECT count(*) * 1.0 / max(count(DISTINCT sessionId || ' ' || trackId), 1) + (count(*) = 0) FROM (
+            SELECT sessionId, trackId FROM Review WHERE rating != 'EASY' ORDER BY id DESC LIMIT 200
+        )
+        """,
+    )
+    abstract suspend fun answersPerVisit(): Float
 
     /** How many tracks were started on each of the last [days] before [today] that have answers. 0 without any. */
     @Query(
@@ -197,9 +232,19 @@ abstract class AnkimDao {
         days: Int,
     ): Float
 
-    /** How many tracks are due then, those that wait already included. */
-    @Query("SELECT count(*) FROM ($STUDY_TRACKS AND Track.dueAt <= :until)")
-    abstract suspend fun plannedReviews(until: Long): Int
+    /**
+     * How many reviews are expected until then: a track that is due counts once for each time that it comes back in [days],
+     * but at least once.
+     */
+    @Query(
+        """
+        SELECT coalesce(sum(min(max(1.0 * :days / max(s90, 1), 1), :days)), 0) FROM ($STUDY_TRACKS AND Track.dueAt <= :until)
+        """,
+    )
+    abstract suspend fun plannedReviews(
+        until: Long,
+        days: Int,
+    ): Float
 
     /** The words of a deck, as wrong options are made from them: without media, notes and gaps. */
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)

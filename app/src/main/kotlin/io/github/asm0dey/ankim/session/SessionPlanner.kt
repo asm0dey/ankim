@@ -1,6 +1,7 @@
 package io.github.asm0dey.ankim.session
 
 import io.github.asm0dey.ankim.data.LastStart
+import io.github.asm0dey.ankim.data.Started
 import io.github.asm0dey.ankim.data.Track
 import kotlin.math.roundToInt
 
@@ -21,8 +22,11 @@ private const val MAX_SIZE = 40
 private const val NEW_ITEMS = 9
 private const val NEW_ITEMS_MINUTES = 15
 
-/** What a new track costs in its first weeks. */
-private const val ANSWERS_PER_START = 4
+/** How many answers a new track costs in its first weeks, up to [USUAL_RIGHT] right answers and from [VERY_RIGHT] on. */
+private const val MAX_COST = 4f
+private const val MIN_COST = 2f
+private const val USUAL_RIGHT = 0.9f
+private const val VERY_RIGHT = 0.97f
 
 /** How fast the limit may rise above what was started lately. */
 private const val RISE = 1.25f
@@ -32,7 +36,7 @@ private const val NEW_PLACES = 5
 
 data class Load(
     val secondsPerAnswer: Float,
-    /** The chosen minutes for a new user, else what was really studied lately. */
+    /** The chosen minutes for a new user, else what was really studied lately, but never more than the chosen ones. */
     val minutesPerDay: Float,
     val dueCount: Int,
     /** Tracks studied for the first time today. */
@@ -41,6 +45,8 @@ data class Load(
     val plannedPerDay: Float,
     /** Tracks started on the last days with answers, on average. 0 in the first days. */
     val startedPerDay: Float,
+    /** The share of right answers in the last reviews. Null while there are too few. */
+    val rightShare: Float?,
 )
 
 /** [recall] is the probability that the user still knows the answer. */
@@ -69,19 +75,45 @@ fun secondsPerAnswer(durationsMs: List<Long>): Float {
 
 fun sessionSize(load: Load): Int = (SESSION_SECONDS / load.secondsPerAnswer).toInt().coerceIn(MIN_SIZE, MAX_SIZE)
 
-/**
- * How many tracks may be started in a day. [target] is the chosen number of minutes. Whoever remembers well has fewer reviews,
- * and so gets more.
- */
-fun newItemLimit(
-    load: Load,
-    target: Int,
-): Int {
-    val minutes = load.minutesPerDay.coerceAtMost(target.toFloat())
-    val room = (minutes * 60 / load.secondsPerAnswer - load.plannedPerDay) / ANSWERS_PER_START
-    val wanted = maxOf(NEW_ITEMS * minutes / NEW_ITEMS_MINUTES, RISE * load.startedPerDay)
+/** How many tracks may be started in a day. Whoever remembers well has fewer reviews, and so gets more. */
+fun newItemLimit(load: Load): Int {
+    val room = (load.minutesPerDay * 60 / load.secondsPerAnswer - load.plannedPerDay) / answersPerStart(load.rightShare)
+    val wanted = maxOf(NEW_ITEMS * load.minutesPerDay / NEW_ITEMS_MINUTES, RISE * load.startedPerDay)
     return minOf(wanted.roundToInt(), room.toInt()).coerceAtLeast(1)
 }
+
+/** What a new track costs in its first weeks: the better the user remembers, the less. */
+fun answersPerStart(rightShare: Float?): Float {
+    val above = ((rightShare ?: 0f) - USUAL_RIGHT) / (VERY_RIGHT - USUAL_RIGHT)
+    return MAX_COST + (MIN_COST - MAX_COST) * above.coerceIn(0f, 1f)
+}
+
+/** 1, or 2 when more follow-ups wait than could be started in a week. [limit] is for a day. */
+fun followUpsPerNewItem(
+    waiting: Int,
+    limit: Int,
+): Int = if (waiting > 7 * limit / 2f) 2 else 1
+
+/**
+ * The last new item and the follow-ups after it, so that a day goes on where the last one ended: a limit of 1 would always go
+ * to the same kind otherwise. [lastWereFollowUps] is about the last tracks started, the latest first.
+ */
+fun startedBefore(
+    lastWereFollowUps: List<Boolean>,
+    followUpsPerNewItem: Int,
+): Started =
+    Started(
+        1,
+        if (lastWereFollowUps.isEmpty()) {
+            followUpsPerNewItem
+        } else {
+            lastWereFollowUps
+                .takeWhile {
+                    it
+                }.size
+                .coerceAtMost(followUpsPerNewItem)
+        },
+    )
 
 /** Whether the reviews that wait leave no time for new items. [paused] is the last result. */
 fun pauseNewItems(
@@ -101,8 +133,8 @@ fun pauseNewItems(
  * in which they should be started, and so are the follow-ups. [early] is for the places that nothing else takes: the limit
  * for new items follows the minutes studied, so ever shorter sessions would bring ever fewer new items.
  *
- * At most [newLeft] are started. New items and follow-ups alternate, beginning with a follow-up if [followUpFirst]. That
- * holds for the day, however many sessions it has: [ahead] is how many more new items than follow-ups were started today.
+ * At most [newLeft] are started. After each new item come [followUpsPerNewItem]. That holds for the day, however many sessions
+ * it has: [started] is what was started today, together with [startedBefore].
  */
 fun pickTracks(
     due: List<DueTrack>,
@@ -110,8 +142,8 @@ fun pickTracks(
     early: List<DueTrack>,
     size: Int,
     newLeft: Int,
-    ahead: Int,
-    followUpFirst: Boolean,
+    started: Started,
+    followUpsPerNewItem: Int,
 ): List<Track> {
     val picked = LinkedHashMap<Long, Track>()
     val fronts = HashSet<String>()
@@ -131,12 +163,12 @@ fun pickTracks(
     for (it in bestFirst) if (picked.size < dueSize) add(it.track, it.front)
 
     val (followUps, newItems) = fresh.partition { it.isFollowUp }.toList().map { it.iterator() }
-    var lead = ahead
+    var (newCount, followUpCount) = started
     repeat(newLeft) {
-        val isFollowUpDue = lead > 0 || (lead == 0 && followUpFirst)
+        val isFollowUpDue = followUpCount < followUpsPerNewItem * newCount
         val turns = if (isFollowUpDue) listOf(followUps, newItems) else listOf(newItems, followUps)
         val next = turns.find { waiting -> waiting.asSequence().any { add(it.track, it.front) } }
-        if (next === newItems) lead++ else lead--
+        if (next === newItems) newCount++ else followUpCount++
     }
 
     // In places that were kept for new ones, but not used.
@@ -158,12 +190,6 @@ fun inTurns(
     val last = lastStarts.filter { !it.isFollowUp }.associate { it.deckId to it.at }
     val decks = newItems.groupBy { it.deckId }.toSortedMap(compareBy({ last[it] ?: Long.MIN_VALUE }, { it }))
     return takeTurns(decks.values.toList()) + followUps.sortedBy { it.track.queuedAt }
-}
-
-/** Whether new items were started more recently than follow-ups. A limit of 1 would always go to one of them otherwise. */
-fun isFollowUpNext(lastStarts: List<LastStart>): Boolean {
-    fun last(isFollowUp: Boolean) = lastStarts.filter { it.isFollowUp == isFollowUp }.maxOfOrNull { it.at } ?: Long.MIN_VALUE
-    return last(isFollowUp = true) < last(isFollowUp = false)
 }
 
 private fun <T> takeTurns(lists: List<List<T>>): List<T> =

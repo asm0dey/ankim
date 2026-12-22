@@ -1,11 +1,13 @@
 package io.github.asm0dey.ankim.session
 
 import io.github.asm0dey.ankim.data.LastStart
+import io.github.asm0dey.ankim.data.Started
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.shouldBe
 
 private fun load(
@@ -14,7 +16,8 @@ private fun load(
     dueCount: Int = 0,
     plannedPerDay: Float = 0f,
     startedPerDay: Float = 0f,
-) = Load(secondsPerAnswer, minutesPerDay, dueCount, newToday = 0, plannedPerDay, startedPerDay)
+    rightShare: Float? = null,
+) = Load(secondsPerAnswer, minutesPerDay, dueCount, newToday = 0, plannedPerDay, startedPerDay, rightShare)
 
 private fun track(
     id: Int,
@@ -42,7 +45,7 @@ private fun pickTracks(
     early: List<DueTrack>,
     size: Int,
     newLeft: Int,
-) = pickTracks(due, fresh, early, size, newLeft, ahead = 0, followUpFirst = false)
+) = pickTracks(due, fresh, early, size, newLeft, Started(0, 0), followUpsPerNewItem = 1)
 
 private fun ids(tracks: List<Track>) = tracks.map { it.id.toInt() }
 
@@ -75,14 +78,6 @@ class SessionPlannerSpec :
             sessionSize(load(secondsPerAnswer = 0f)) shouldBe 40
         }
 
-        test("the limit for new items follows the minutes studied, up to the chosen ones") {
-            newItemLimit(load(minutesPerDay = 15f), target = 15) shouldBe 9
-            newItemLimit(load(minutesPerDay = 4f), target = 15) shouldBe 2
-            newItemLimit(load(minutesPerDay = 30f), target = 30) shouldBe 18
-            newItemLimit(load(minutesPerDay = 60f), target = 15) shouldBe 9
-            newItemLimit(load(minutesPerDay = 0f), target = 15) shouldBe 1
-        }
-
         context("new items and follow-ups in a day") {
             val newItems = List(20) { new(it) }
             val followUps = List(20) { new(100 + it, isFollowUp = true) }
@@ -91,27 +86,47 @@ class SessionPlannerSpec :
             fun day(
                 limit: Int,
                 sizes: List<Int>,
-                followUpFirst: Boolean = false,
+                before: Started = Started(0, 0),
+                perNewItem: Int = 1,
                 fresh: List<FreshTrack> = newItems + followUps,
             ): List<Boolean> {
                 val started = mutableListOf<Track>()
                 for (size in sizes) {
-                    val ahead = started.sumOf { if (it.id < 100) 1L else -1L }.toInt()
+                    val count = started.count { it.id < 100 }
+                    val sum = Started(before.newItems + count, before.followUps + started.size - count)
                     val left = fresh.filter { it.track !in started }
-                    started += pickTracks(emptyList(), left, emptyList(), size, limit - started.size, ahead, followUpFirst)
+                    started += pickTracks(emptyList(), left, emptyList(), size, limit - started.size, sum, perNewItem)
                 }
                 return started.map { it.id >= 100 }
             }
 
-            test("alternate") {
-                day(5, listOf(20)) shouldBe listOf(false, true, false, true, false)
-                day(5, listOf(20), followUpFirst = true) shouldBe listOf(true, false, true, false, true)
-                day(1, listOf(20)) shouldBe listOf(false)
-                day(1, listOf(20), followUpFirst = true) shouldBe listOf(true)
+            /** Several days, each of which goes on from the last. */
+            fun days(
+                limits: List<Int>,
+                perNewItem: Int,
+            ) = limits.fold(emptyList<Boolean>()) { all, limit ->
+                all + day(limit, listOf(20), startedBefore(all.takeLast(2).reversed(), perNewItem), perNewItem)
+            }
+
+            test("alternate, also from day to day") {
+                val expected = List(12) { it % 2 == 1 }
+                for (limits in listOf(listOf(12), listOf(5, 7), List(6) { 2 }, List(4) { 3 }, List(12) { 1 })) {
+                    days(limits, 1) shouldBe
+                        expected
+                }
+            }
+            test("give two of three places to follow-ups when many wait, also from day to day") {
+                val expected = List(12) { it % 3 != 0 }
+                for (limits in listOf(listOf(12), listOf(5, 7), List(6) { 2 }, List(4) { 3 }, List(12) { 1 })) {
+                    days(limits, 2) shouldBe
+                        expected
+                }
             }
             test("don't depend on how the day is cut into sessions") {
                 for (sizes in listOf(listOf(5, 5), listOf(5, 2, 1, 1), listOf(8, 1), listOf(7, 2), List(9) { 1 })) {
-                    for (first in listOf(true, false)) day(9, sizes, first) shouldBe day(9, listOf(20), first)
+                    for (before in listOf(Started(0, 0), Started(1, 0), Started(1, 1))) {
+                        for (perNewItem in 1..2) day(9, sizes, before, perNewItem) shouldBe day(9, listOf(20), before, perNewItem)
+                    }
                 }
             }
             test("take all places when the other has none") {
@@ -121,8 +136,14 @@ class SessionPlannerSpec :
                 day(9, listOf(20), fresh = newItems.take(2) + followUps).count { it } shouldBe 7
             }
             test("are made up for later in the day") {
-                ids(pickTracks(emptyList(), newItems + followUps, emptyList(), 20, newLeft = 5, ahead = 4, followUpFirst = false)) shouldBe
-                    listOf(100, 101, 102, 103, 0)
+                day(5, listOf(20), Started(4, 0)) shouldBe listOf(true, true, true, true, false)
+            }
+            test("follow-ups get more places when more than a week's worth waits") {
+                // Half of 10 a day.
+                followUpsPerNewItem(waiting = 35, limit = 10) shouldBe 1
+                followUpsPerNewItem(waiting = 36, limit = 10) shouldBe 2
+                followUpsPerNewItem(waiting = 3, limit = 1) shouldBe 1
+                followUpsPerNewItem(waiting = 4, limit = 1) shouldBe 2
             }
         }
 
@@ -131,8 +152,8 @@ class SessionPlannerSpec :
                 planned: Float = 0f,
                 started: Float = 0f,
                 minutes: Float = 15f,
-                target: Int = 15,
-            ) = newItemLimit(load(minutesPerDay = minutes, plannedPerDay = planned, startedPerDay = started), target)
+                right: Float? = null,
+            ) = newItemLimit(load(minutesPerDay = minutes, plannedPerDay = planned, startedPerDay = started, rightShare = right))
 
             test("rises by a quarter above what was started lately, but doesn't fall below the usual one") {
                 limit(started = 0f) shouldBe 9
@@ -151,10 +172,18 @@ class SessionPlannerSpec :
                 limit(planned = 500f) shouldBe 1
                 limit(minutes = 0f) shouldBe 1
             }
-            test("follows the minutes studied, up to the chosen ones") {
+            test("follows the minutes studied") {
                 limit(minutes = 5f) shouldBe 3
-                limit(minutes = 60f) shouldBe 9
-                limit(minutes = 60f, target = 30) shouldBe 18
+                limit(minutes = 30f) shouldBe 18
+            }
+            test("gives more to those who remember well, because a new track costs them fewer answers") {
+                answersPerStart(null) shouldBe 4f
+                answersPerStart(0.5f) shouldBe 4f
+                answersPerStart(0.9f) shouldBe 4f
+                answersPerStart(0.935f) shouldBe (3f plusOrMinus 0.001f)
+                answersPerStart(0.97f) shouldBe (2f plusOrMinus 0.001f)
+                answersPerStart(1f) shouldBe 2f
+                limit(started = 40f, right = 0.98f) shouldBe 37
             }
         }
 
@@ -226,12 +255,5 @@ class SessionPlannerSpec :
             val times = listOf(5L, 3L, 9L, 3L)
             val fresh = times.mapIndexed { at, time -> FreshTrack(track(at).copy(queuedAt = time), at % 2L, "$at", isFollowUp = true) }
             inTurns(fresh, emptyList()).map { it.track.id.toInt() } shouldContainExactly listOf(1, 3, 0, 2)
-        }
-        test("a day begins with whatever wasn't started for longer") {
-            val newItem = LastStart(1, isFollowUp = false, at = 5)
-            isFollowUpNext(emptyList()) shouldBe false
-            isFollowUpNext(listOf(newItem)) shouldBe true
-            isFollowUpNext(listOf(newItem, LastStart(2, isFollowUp = true, at = 4))) shouldBe true
-            isFollowUpNext(listOf(newItem, LastStart(2, isFollowUp = true, at = 4), LastStart(1, isFollowUp = true, at = 6))) shouldBe false
         }
     })
