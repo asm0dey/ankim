@@ -1,6 +1,5 @@
 package io.github.asm0dey.ankim.importer
 
-import android.annotation.SuppressLint
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
 import androidx.room.withTransaction
@@ -21,9 +20,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Random
@@ -58,10 +54,6 @@ private const val MAX_WAITING = 32_000_000
 private const val BATCH_ITEMS = 500
 private const val BATCH_CHARS = 1_000_000
 
-/** Left free for the database and for the rest of the phone. */
-private const val SPARE_BYTES = 32L shl 20
-private const val BUFFER_BYTES = 1 shl 16
-
 /** Fewer words can be in alphabetical order by chance. */
 private const val MIN_ALPHABETICAL = 10
 private const val SORTED_LETTERS = 50
@@ -71,8 +63,6 @@ private const val MILLIS_PER_DAY = 86_400_000.0
 // How much of the progress is over when all notes were looked at, and when the media are copied.
 private const val INDEXED = 0.15f
 private const val COPIED = 0.8f
-
-private val mediaName = Regex("[0-9a-f]{64}")
 
 /** One import at a time: each clears what an earlier one left behind. */
 private val importing = Mutex()
@@ -597,44 +587,6 @@ private fun isSorted(decks: Collection<Alphabet>): Boolean {
     return steps >= MIN_ALPHABETICAL - 1 && decks.sumOf { it.forward } * 10L >= steps * 9L && follows.count { it } * 10 >= follows.size * 9
 }
 
-private val digits = Regex("""\p{Nd}+""")
-
-/** Names of decks, level by level, with numbers by their value: "A::2", "A::10", "B". */
-private val naturalOrder: Comparator<String> =
-    Comparator { a, b ->
-        val levels = a.split("::").zip(b.split("::"))
-        levels.firstNotNullOfOrNull { (one, other) -> compareNaturally(one, other).takeIf { it != 0 } }
-            ?: compareValuesBy(a, b, { it.split("::").size }, { it })
-    }
-
-private fun compareNaturally(
-    a: String,
-    b: String,
-): Int {
-    var atA = 0
-    var atB = 0
-    while (atA < a.length && atB < b.length) {
-        val numberA = digits.matchAt(a, atA)
-        val numberB = digits.matchAt(b, atB)
-        if (numberA != null && numberB != null) {
-            val (valueA, valueB) = listOf(numberA, numberB).map { number -> number.value.decimal().trimStart('0') }
-            val order = compareValuesBy(valueA, valueB, { it.length }, { it })
-            if (order != 0) return order
-            atA = numberA.range.last + 1
-            atB = numberB.range.last + 1
-        } else {
-            val (charA, charB) = a.codePointAt(atA) to b.codePointAt(atB)
-            if (charA != charB) return charA.compareTo(charB)
-            atA += Character.charCount(charA)
-            atB += Character.charCount(charB)
-        }
-    }
-    return (a.length - atA).compareTo(b.length - atB)
-}
-
-/** The digits of any script as 0 to 9. */
-private fun String.decimal() = buildString { this@decimal.codePoints().forEach { append(Character.digit(it, 10)) } }
-
 private class Progress(
     private val total: Int,
     private val onProgress: (Float) -> Unit,
@@ -654,104 +606,4 @@ private class Progress(
                 onProgress(now)
             }
         }
-}
-
-/** Copies media out of the deck file, first into a directory of their own. Until [isCommitted], [close] undoes everything. */
-private class MediaFiles(
-    private val directory: File,
-    private val pkg: AnkiPackage?,
-    private val check: () -> Unit,
-) {
-    private val staging = File(directory, "staging")
-    private val hashes = HashMap<String, String>()
-    private val used = HashSet<String>()
-    private val placed = mutableListOf<File>()
-    private var spare = 0L
-    var isCommitted = false
-
-    /**
-     * Removes what a killed import left behind, which nothing in the database can refer to.
-     *
-     * The suggested StorageManager also counts other apps' caches, which nobody clears for this import.
-     */
-    @SuppressLint("UsableSpace")
-    fun clear(inUse: List<String>) {
-        staging.deleteRecursively()
-        val names = inUse.toSet()
-        directory.listFiles { file -> mediaName.matches(file.name) && file.name !in names }?.forEach(File::delete)
-        staging.mkdirs()
-        spare = directory.usableSpace - SPARE_BYTES
-        if (spare <= 0) throw NotEnoughSpace()
-    }
-
-    fun exists(name: String) = pkg?.hasMedia(name) == true
-
-    /** Copies the media of [item] and puts the names of the copies into it. */
-    fun stage(item: Item) =
-        item.copy(
-            audio = item.audio?.let(::stage),
-            image = item.image?.let(::stage),
-            gap = item.gap?.let { gap -> gap.copy(audio = gap.audio?.let(::stage)) },
-        )
-
-    private fun stage(name: String): String? =
-        hashes[name] ?: pkg?.openMedia(name)?.use { input ->
-            val copy = File(staging, "copy")
-            val digest = MessageDigest.getInstance("SHA-256")
-            try {
-                copy.outputStream().use { output ->
-                    val buffer = ByteArray(BUFFER_BYTES)
-                    while (true) {
-                        check()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        spare -= count
-                        if (spare < 0) throw NotEnoughSpace()
-                        digest.update(buffer, 0, count)
-                        output.write(buffer, 0, count)
-                    }
-                }
-            } catch (e: IOException) {
-                // Reading only throws BadDeckFile, so this is the phone.
-                throw if (hasSpace()) e else NotEnoughSpace(e)
-            }
-            val hash = digest.digest().toHexString()
-            // One that a power cut left incomplete is replaced.
-            val isThere = File(directory, hash).run { exists() && length() == copy.length() }
-            if (isThere || File(staging, hash).exists()) {
-                spare += copy.length()
-                copy.delete()
-            } else {
-                copy.moveTo(File(staging, hash))
-            }
-            hash.also { hashes[name] = it }
-        }
-
-    @SuppressLint("UsableSpace")
-    private fun hasSpace() = directory.usableSpace > BUFFER_BYTES
-
-    /** Marks the media of [items] as needed. */
-    fun use(items: List<Item>) {
-        for (item in items) used += listOfNotNull(item.audio, item.image, item.gap?.audio)
-    }
-
-    fun putInPlace() {
-        for (hash in used) {
-            check()
-            val staged = File(staging, hash)
-            if (!staged.exists()) continue
-            val file = File(directory, hash)
-            if (!file.exists()) placed += file
-            staged.moveTo(file)
-        }
-    }
-
-    fun close() {
-        if (!isCommitted) placed.forEach(File::delete)
-        staging.deleteRecursively()
-    }
-}
-
-private fun File.moveTo(target: File) {
-    Files.move(toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
 }
