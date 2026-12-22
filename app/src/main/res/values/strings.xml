@@ -1,4 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ankim</string>
+    <string name="close">Close</string>
+
+    <string name="kurt">Kurt</string>
+    <string name="kurt_new">Kurt, a very short dachshund who grows when you study</string>
+    <string name="kurt_frozen">frozen in a block of ice</string>
+    <string name="kurt_sad">looking sad</string>
+    <string name="kurt_show_full_length">see his full length</string>
+    <string name="kurt_marks">One mark for each week</string>
+    <plurals name="kurt_days_long">
+        <item quantity="one">%d day long</item>
+        <item quantity="other">%d days long</item>
+    </plurals>
+    <plurals name="kurt_stripes">
+        <item quantity="one">%d stripe</item>
+        <item quantity="other">%d stripes</item>
+    </plurals>
+    <plurals name="kurt_full_length">
+        <item quantity="one">Kurt at his full length, with %d mark, one for each week</item>
+        <item quantity="other">Kurt at his full length, with %d marks, one for each week</item>
+    </plurals>
+    <!-- Under a large number -->
+    <plurals name="days_long">
+        <item quantity="one">day long</item>
+        <item quantity="other">days long</item>
+    </plurals>
 </resources>
