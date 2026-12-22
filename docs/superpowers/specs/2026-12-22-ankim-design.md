@@ -29,7 +29,7 @@ They already tried once: in February 2026 they wrote 32 cards on German articles
 - Syncing back to Anki or AnkiWeb (call).
 - A built-in course with a fixed path. The user considered it and declined.
 - Showing Anki's custom card templates exactly as designed.
-- Languages other than German in the grammar features. Other decks still import and work with Flip and the basic exercises.
+- Built-in article and plural questions for languages other than German. Everything else, including grammar through gap cards, works for a deck in any language (decided: the app is not only for German, and "grammar is also just decks").
 
 ## Anti-goals
 
@@ -79,12 +79,15 @@ An imported note becomes one **word**, or one or more **plain cards** if it isn'
 | **Plural** | nouns in the dictionary | pick the plural | type it | type it |
 | **Verb forms** | verbs in the dictionary | pick the form | type it | type it |
 | **Case in a sentence** | nouns with sentences | pick the article for the gap | pick | type it |
+| **Gap** | gap cards, any language | type the missing form into the sentence | same | same |
 
 - "New" lasts until the track's stability passes 3 days. "Learning" and "Strong" also go by stability. Here and below, "days of stability" means the interval at which FSRS expects 90% recall.
 - An exercise grades only the track it belongs to.
 - **Unlocking:** Recall opens when Understand reaches 3 days of stability. Grammar tracks open when it reaches 7. At most one new track per word starts per day, because in FSRS-7 a single right answer is already worth about 5 days.
 - **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. Grammar takes at most a third of it. Installing a later stage or importing a deck with history therefore never causes a flood.
-- **Plain cards** have one track. In Practice they appear as flip cards, except cards with one short gap, which are typed.
+- **Plain cards** have one track and appear as flip cards.
+- **Gap cards** are the main way to learn grammar (decided): a full phrase with something missing, and the user puts in the right word in the right form. They come from Anki cloze notes, from `[gaps]` in Markdown files, and from ordinary cards with a blank such as `___` in the question. The gap shows the deck's hint if it has one, usually the base form: *Ich helfe [… der] Mann* wants *dem*. The answer must be exact. Typing the base form gets "Right word, wrong form". Afterwards the whole correct sentence is shown and read aloud, with the note's extra text as the reason. Gaps longer than 3 words, or several gaps hidden at once, are flip cards (call).
+- **Language** belongs to the deck: guessed at import, changed by the user, or none. The voice and spelling rules follow it. The dictionary and the Article and Plural tracks apply to German decks only. In this document "German" in Understand and Recall means the deck's language.
 
 ### Practice
 
@@ -93,7 +96,7 @@ Exercises get harder as a track gets stronger, as in the table above.
 - **Wrong answer:** show the right one with a one-line reason, then ask again before the session ends.
 - **Grading (call):** wrong is Again. Right is Good. Right but with a small typo is Hard, for Understand and Recall only: in grammar one letter is often the whole point (*den*, *dem*), so there it is wrong. The app never assigns Easy. Every answer is recorded, including repeats in the same session, because FSRS-7 models same-day reviews.
 - **Typed answers (call):** `ae/oe/ue/ss` count as `ä/ö/ü/ß`. A missing capital is accepted with a note. A missing umlaut is wrong, because it can change the word (*Mutter*, *Mütter*).
-- **Audio:** the deck's recording if there is one, otherwise Android's German text-to-speech. With neither, listening exercises are not offered.
+- **Audio:** the deck's recording if there is one, otherwise Android's text-to-speech in the deck's language. With neither, listening exercises are not offered.
 
 ### Flip
 
@@ -152,7 +155,7 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 
 - Anki `.apkg` and `.colpkg` files, both the older and the current format, with notes, media and review history where present. History from a German-to-meaning card seeds Understand, and from a meaning-to-German card seeds Recall. A note's other cards become plain cards with their own history, so nothing is lost.
 - The user picks which decks to bring in, and can switch a deck off later. Switched-off decks never count as due.
-- After import, for each note type, a screen shows sample notes and asks which field is the German and which is the meaning, with a guess filled in. Audio and pictures are detected.
+- After import, for each note type, a screen shows sample notes and asks which field is the word and which is the meaning, and what language the deck teaches, with guesses filled in. Audio and pictures are detected.
 - Importing the same deck again updates its text and adds new notes, without touching progress.
 - The February file's Markdown format (`Q:`/`A:` pairs and `C:` with `[gaps]`), cards only. Its history is 69 reviews and isn't worth matching up (call).
 - A broken or unsupported file changes nothing and says what was wrong.
@@ -192,7 +195,7 @@ Each stage is usable by itself and gets its own implementation plan.
 
 0. **Risk check.** Prove `fsrs-rs` 7 schedules a card on a real Android phone. If it can't be made to work, stop and return to the user with options.
 1. **Daily habit, words and grammar.** Import, Flip, the dictionary, the Understand, Recall, Article and Plural tracks, FSRS-7, sessions and daily load, Kurt with stripes, ice and missed days, reminders, backup. Because chests arrive in stage 3, stage 1 gives one ice cube for every new stripe (call).
-2. **Deeper grammar.** Verb forms, and cases in AI sentences.
+2. **Deeper grammar.** Verb forms, and cases in AI sentences. Reconsider before planning it: since grammar is decks, AI sentences may be better as generated gap decks in any language than as a German-only track.
 3. **Prizes.** Chests, cosmetics, achievements, Match.
 
 ## The how
