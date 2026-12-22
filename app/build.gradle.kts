@@ -76,6 +76,9 @@ android {
         compose = true
     }
 
+    // The deck files that the unit tests read.
+    sourceSets.getByName("androidTest").resources.directories += "src/test/resources"
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -130,4 +133,5 @@ dependencies {
 
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.kotest.assertions.core)
 }
