@@ -12,15 +12,7 @@ import io.github.asm0dey.ankim.fsrs.Rating
 
 enum class ItemKind { WORD, GAP, PLAIN }
 
-enum class TrackKind { UNDERSTAND, RECALL, ARTICLE, PLURAL, GAP, PLAIN }
-
-enum class Gender(
-    val article: String,
-) {
-    M("der"),
-    F("die"),
-    N("das"),
-}
+enum class TrackKind { UNDERSTAND, RECALL, FIELD, GAP, PLAIN }
 
 enum class Mode { PRACTICE, FLIP }
 
@@ -29,8 +21,27 @@ data class Deck(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val enabled: Boolean,
-    /** What the deck teaches, as a BCP 47 tag such as `de`. Null for no language. */
+    /** A BCP 47 tag. It only chooses the voice that reads the deck aloud. Null for no language. */
     val language: String?,
+)
+
+/** Something a deck says about a word besides its meaning, to be asked on its own. */
+data class Extra(
+    /** The name of the deck's field. */
+    val name: String,
+    val value: String,
+    /** What to choose from, the most frequent first. Empty when [value] is typed. */
+    val options: List<String>,
+)
+
+/** A field that gives [Extra]s. */
+data class ExtraField(
+    val name: String,
+    val options: List<String>,
+    /** Whether cards show the value right before the word, as a part of it. */
+    val beforeWord: Boolean,
+    /** Values that many words share, such as one for "has none". They are never asked. */
+    val ignored: List<String>,
 )
 
 /** Which fields of an imported note type hold what. */
@@ -38,11 +49,13 @@ data class Deck(
 data class NoteMapping(
     @PrimaryKey val noteTypeKey: String,
     val isWords: Boolean,
+    /** For a cloze type, the field with the gaps. */
     val wordField: String,
-    val meaningField: String,
-    val articleField: String?,
-    val pluralField: String?,
+    val meaningField: String?,
+    val extraFields: List<ExtraField>,
     val exampleField: String?,
+    /** Explanations. */
+    val noteField: String?,
     val audioField: String?,
     val imageField: String?,
 )
@@ -55,8 +68,6 @@ data class Gap(
     val hint: String?,
     /** Shown with the question. */
     val meaning: String?,
-    /** Shown after the answer. */
-    val note: String?,
     /** The sentence, read aloud. */
     val audio: String?,
 )
@@ -78,8 +89,9 @@ data class Item(
     val back: String,
     val audio: String? = null,
     val image: String? = null,
-    val gender: Gender? = null,
-    val plurals: List<String> = emptyList(),
+    val extras: List<Extra> = emptyList(),
+    /** An explanation, shown after the answer. The cells of a table are separated by tabs. */
+    val note: String? = null,
     @Embedded(prefix = "gap_") val gap: Gap? = null,
 )
 
@@ -87,12 +99,14 @@ data class Item(
     foreignKeys = [
         ForeignKey(entity = Item::class, parentColumns = ["id"], childColumns = ["itemId"], onDelete = ForeignKey.CASCADE),
     ],
-    indices = [Index("itemId", "kind", unique = true), Index("dueAt")],
+    indices = [Index("itemId", "kind", "field", unique = true), Index("dueAt")],
 )
 data class Track(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val itemId: Long = 0,
     val kind: TrackKind,
+    /** The [Extra.name] this asks for, empty for other kinds. */
+    val field: String = "",
     /** Null until the first review. */
     @Embedded val memory: Memory? = null,
     val s90: Float = 0f,

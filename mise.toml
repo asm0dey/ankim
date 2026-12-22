@@ -42,12 +42,3 @@ run = "./gradlew spotlessApply"
 [tasks.build]
 description = "Assemble the debug APK"
 run = "./gradlew assembleDebug"
-
-[tasks.nouns]
-description = "Rebuild the noun dictionary from Wiktionary data (downloads 1 GB)"
-shell = "bash -o pipefail -c"
-run = "curl -fsSL https://kaikki.org/dictionary/German/kaikki.org-dictionary-German.jsonl | python3 tools/build_nouns.py -"
-
-[tasks.test-tools]
-description = "Tests of the scripts in tools/"
-run = "uv run --no-project --with pytest pytest -q tools"

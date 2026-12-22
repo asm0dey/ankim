@@ -46,6 +46,7 @@ private val lineTags =
         "tr",
         "ul",
     )
+private val rowTags = setOf("table", "tr")
 private val cellTags = setOf("td", "th")
 private val hiddenTags = setOf("script", "style")
 
@@ -117,10 +118,17 @@ private val marks =
         "caron" to '\u030C',
     )
 
-/** Plain text from a stranger's HTML, however broken: lines trimmed, blank lines dropped. */
-fun cleanField(html: String): CardText {
+/**
+ * Plain text from a stranger's HTML, however broken: lines trimmed, blank lines dropped. With [keepTables], a table row
+ * is one line, and tabs separate its cells.
+ */
+fun cleanField(
+    html: String,
+    keepTables: Boolean = false,
+): CardText {
     val raw = StringBuilder()
     var image: String? = null
+    var isInCell = false
     var at = 0
     while (at < html.length) {
         val start = html.indexOf('<', at)
@@ -147,11 +155,14 @@ fun cleanField(html: String): CardText {
         val name = html.substring(nameAt, minOf(end, nameAt + 20)).takeWhile { it.isLetterOrDigit() }.lowercase()
         when (name) {
             in lineTags -> {
-                raw.append('\n')
+                if (name in rowTags) isInCell = false
+                raw.append(if (isInCell) ' ' else '\n')
             }
 
             in cellTags -> {
-                raw.append(' ')
+                val isStart = nameAt == start + 1
+                isInCell = keepTables && isStart
+                raw.append(if (isInCell) '\t' else ' ')
             }
 
             "img" -> {
@@ -175,8 +186,8 @@ fun cleanField(html: String): CardText {
             .replace(sound, " ")
             .replace(invisible, "")
             .lineSequence()
-            .map { it.replace(spaces, " ").trim() }
-            .filter(String::isNotEmpty)
+            .map { line -> if (keepTables && '\t' in line) tableRow(line) else line.replace(spaces, " ").trim() }
+            .filter(String::isNotBlank)
             .joinToString("\n")
     return CardText(
         Normalizer.normalize(text.take(MAX_TEXT), Normalizer.Form.NFC),
@@ -187,6 +198,12 @@ fun cleanField(html: String): CardText {
             ?.trim(),
         image,
     )
+}
+
+/** Every cell starts with a tab, so what comes before the first one is no cell. */
+private fun tableRow(line: String): String {
+    val cells = line.split('\t').map { it.replace(spaces, " ").trim() }
+    return (if (cells.first().isEmpty()) cells.drop(1) else cells).joinToString("\t")
 }
 
 /** Where the tag's `>` is, not counting those in quoted attributes. Negative when there is none. */

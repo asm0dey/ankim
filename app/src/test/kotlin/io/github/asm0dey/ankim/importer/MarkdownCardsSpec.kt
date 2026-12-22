@@ -38,7 +38,7 @@ class MarkdownCardsSpec :
                 val card = cards.single { it.front == "Accusative Masculine: Ich habe einen Hund." }
                 card.kind shouldBe ItemKind.GAP
                 card.back shouldBe "einen"
-                card.gap shouldBe Gap("Accusative Masculine: Ich habe […] Hund.", "einen", null, null, null, null)
+                card.gap shouldBe Gap("Accusative Masculine: Ich habe […] Hund.", "einen", null, null, null)
             }
             test("two gaps give two cards, each hiding one") {
                 cards.takeLast(2).map { it.gap?.sentence to it.back } shouldBe

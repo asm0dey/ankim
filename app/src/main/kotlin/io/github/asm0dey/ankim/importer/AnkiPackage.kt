@@ -26,7 +26,7 @@ class BadDeckFile(
     val reason: String,
 ) : Exception(reason)
 
-/** [name] has `::` between levels, as in "German::Nouns". [noteCount] leaves out the notes of subdecks. */
+/** [name] has `::` between levels, as in "Languages::Words". [noteCount] leaves out the notes of subdecks. */
 data class AnkiDeck(
     val id: Long,
     val name: String,

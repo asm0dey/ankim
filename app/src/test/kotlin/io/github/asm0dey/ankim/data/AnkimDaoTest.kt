@@ -41,8 +41,8 @@ class AnkimDaoTest {
                 front = "Haus",
                 back = "house",
                 audio = "haus.mp3",
-                gender = Gender.N,
-                plurals = listOf("Häuser", "a, \"b\"\nc"),
+                extras = listOf(Extra("Article", "das", listOf("die", "das")), Extra("Plural", "a, \"b\"\nc", emptyList())),
+                note = "m\tf\nder\tdie",
             )
         return item.copy(id = dao.insertItem(item))
     }
@@ -72,7 +72,7 @@ class AnkimDaoTest {
                     queuedAt = 3,
                     startedAt = 4,
                 )
-            val new = Track(kind = TrackKind.ARTICLE)
+            val new = Track(kind = TrackKind.FIELD, field = "Plural")
 
             val (storedReviewed, storedNew) = tracks(item, reviewed, new)
 
@@ -86,12 +86,31 @@ class AnkimDaoTest {
     fun `a gap comes back whole, and a word without one has none`() =
         runBlocking<Unit> {
             val word = item()
-            val gap = Gap("Ich habe […] Katze.", "eine", hint = null, meaning = null, note = null, audio = null)
+            val gap = Gap("Ich habe […] Katze.", "eine", hint = null, meaning = null, audio = null)
             val gapCard = word.copy(id = 0, sourceKey = "gap", kind = ItemKind.GAP, gap = gap)
 
             dao.item(dao.insertItem(gapCard))?.gap shouldBe gap
             dao.item(word.id)?.gap shouldBe null
         }
+
+    @Test
+    fun `an item has one track per kind and field`() =
+        runBlocking<Unit> {
+            val item = item()
+            val plural = Track(kind = TrackKind.FIELD, field = "Plural")
+            tracks(item, Track(kind = TrackKind.FIELD, field = "Article"), plural) shouldHaveSize 2
+            shouldThrow<SQLiteConstraintException> { tracks(item, plural) }
+        }
+
+    @Test
+    fun `the fields of a mapping come back unchanged`() {
+        val fields =
+            listOf(
+                ExtraField("Article", listOf("der", "die"), beforeWord = true, ignored = emptyList()),
+                ExtraField("Plural", emptyList(), beforeWord = false, ignored = listOf("–")),
+            )
+        Converters().run { toExtraFields(fromExtraFields(fields)) } shouldBe fields
+    }
 
     @Test
     fun `recordAnswer saves the review and the track together, or neither`() =
@@ -125,7 +144,7 @@ class AnkimDaoTest {
                     item("on"),
                     Track(kind = TrackKind.UNDERSTAND, dueAt = 100),
                     Track(kind = TrackKind.RECALL, dueAt = 101),
-                    Track(kind = TrackKind.PLURAL),
+                    Track(kind = TrackKind.FIELD, field = "Plural"),
                 )
             tracks(item("off", enabled = false), Track(kind = TrackKind.UNDERSTAND, dueAt = 100))
 

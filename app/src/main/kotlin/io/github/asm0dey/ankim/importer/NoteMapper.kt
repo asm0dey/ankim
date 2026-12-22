@@ -1,7 +1,7 @@
 package io.github.asm0dey.ankim.importer
 
+import io.github.asm0dey.ankim.data.Extra
 import io.github.asm0dey.ankim.data.Gap
-import io.github.asm0dey.ankim.data.Gender
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.NoteMapping
 import io.github.asm0dey.ankim.data.TrackKind
@@ -21,11 +21,9 @@ data class DraftItem(
     val gap: Gap? = null,
     /** The example field as it is in the deck, HTML included. Null if it is too long to be one. */
     val example: String? = null,
-    /** The gender the deck gives. Null for words that exist only in the plural. */
-    val article: Gender? = null,
-    val pluralOnly: Boolean = false,
-    /** Empty when the deck says there is none, null when it says nothing. */
-    val plurals: List<String>? = null,
+    val extras: List<Extra> = emptyList(),
+    /** An explanation. The cells of a table are separated by tabs. */
+    val note: String? = null,
     val audio: String? = null,
     val image: String? = null,
     val histories: Map<TrackKind, DraftHistory> = emptyMap(),
@@ -53,9 +51,10 @@ private const val MAX_CLOZE_DEPTH = 10
 // Characters without a meaning of their own, which no deck contains.
 private const val WORD_MARK = "\uE000"
 private const val MEANING_MARK = "\uE001"
+private const val SOUND_MARK = "\uE003"
 
 private val whitespace = Regex("""\s+""")
-private val blank = Regex("_{3,}")
+internal val blank = Regex("_{3,}")
 private val clozeToken = Regex("""\{\{c(\d{1,5}(?:,\d{1,5}){0,20})::|::|\}\}""")
 
 private val ruledLine = Regex("""<hr\b([^<>]{0,200})>""", RegexOption.IGNORE_CASE)
@@ -64,30 +63,27 @@ private val answerId = Regex("""\bid\s*=\s*["']?answer\b""", RegexOption.IGNORE_
 /** Takes the place of `<hr id=answer>`, Anki's mark between the repeated question and the answer. */
 private const val ANSWER_LINE = "\uE002"
 
-private val pluralSeparators = Regex("[,;/\n]")
-
-/** The words, gap cards and plain cards of [note]. Empty if there is nothing to ask, or far too much. [language] is the deck's. */
+/** The words, gap cards and plain cards of [note]. Empty if there is nothing to ask, or far too much. */
 fun mapNote(
     note: AnkiNote,
     type: AnkiNoteType,
     mapping: NoteMapping,
-    language: String?,
 ): List<DraftItem> {
     val fields = type.fields.zip(note.fields).toMap()
     val cards = note.cards.distinctBy { it.ord }
     if (cards.size > MAX_CARDS) return emptyList()
     val filled = fields.filterValues { cleanField(it) != CardText("", null, null) }.keys
-    if (type.isCloze) return cards.asSequence().mapNotNull { clozeCard(note, it, type, fields, filled) }.upToLimit()
+    if (type.isCloze) return cards.asSequence().mapNotNull { clozeCard(note, it, type, mapping, fields, filled) }.upToLimit()
 
     val templates = type.templates.associateBy { it.ord }
-    val faces = cards.mapNotNull { card -> templates[card.ord]?.let { CardFaces(card, it, note, fields, filled) } }
-    if (!mapping.isWords || faces.any { it.gapCard() != null }) {
+    val faces = cards.mapNotNull { card -> templates[card.ord]?.let { CardFaces(card, it, note, mapping, fields, filled) } }
+    if (!mapping.isWords || mapping.meaningField == null || faces.any { it.gapCard() != null }) {
         return faces.asSequence().mapNotNull { it.gapCard() ?: it.plainCard() }.upToLimit()
     }
 
-    val word = word(note, fields, mapping, language) ?: return emptyList()
+    val word = word(note, fields, mapping) ?: return emptyList()
     val wordCards = mutableMapOf<TrackKind, CardFaces>()
-    val others = faces.filter { face -> face.wordTrack(mapping)?.let { wordCards.putIfAbsent(it, face) == null } != true }
+    val others = faces.filter { face -> face.wordTrack()?.let { wordCards.putIfAbsent(it, face) == null } != true }
     val histories = wordCards.flatMap { (track, face) -> face.card.histories(track).toList() }.toMap()
     return (sequenceOf(word.copy(histories = histories)) + others.asSequence().mapNotNull { it.plainCard() }).upToLimit()
 }
@@ -97,7 +93,8 @@ private fun Sequence<DraftItem>.upToLimit(): List<DraftItem> {
     var length = 0
     return buildList {
         for (item in this@upToLimit) {
-            length += item.front.length + item.back.length + (item.gap?.run { sentence.length + answer.length + (note?.length ?: 0) } ?: 0)
+            length += item.front.length + item.back.length + (item.note?.length ?: 0)
+            length += item.gap?.run { sentence.length + answer.length + (meaning?.length ?: 0) } ?: 0
             if (length > MAX_NOTE_TEXT) return emptyList()
             add(item)
         }
@@ -111,63 +108,47 @@ private fun word(
     note: AnkiNote,
     fields: Map<String, String>,
     mapping: NoteMapping,
-    language: String?,
 ): DraftItem? {
     fun clean(name: String?) = cleanField(fields[name].orEmpty())
     val wordSide = clean(mapping.wordField)
     val meaningSide = clean(mapping.meaningField)
     if (wordSide.text.isEmpty() || meaningSide.text.isEmpty()) return null
 
-    val articleText = clean(mapping.articleField).text
-    val pluralText = clean(mapping.pluralField).text
-    val side =
-        if (language == "de") {
-            germanWordSide(wordSide.text, articleText, pluralText)
-        } else {
-            WordSide(withArticle(articleText, wordSide.text), plurals = splitPlurals(pluralText).ifEmpty { null })
-        }
+    val values = mapping.extraFields.map { it to clean(it.name).text }.filter { (_, value) -> value.length in 1..MAX_ASKED }
+    val before = values.find { (field) -> field.beforeWord }?.second.orEmpty()
+    val isThere = before.isEmpty() || wordSide.text.startsWith("$before ", ignoreCase = true)
     return DraftItem(
         sourceKey = note.guid,
         kind = ItemKind.WORD,
-        front = side.front,
-        back = if (side.grammar.isEmpty()) meaningSide.text else "${meaningSide.text} (${side.grammar})",
+        front = if (isThere) wordSide.text else "$before ${wordSide.text}",
+        back = meaningSide.text,
         example = fields[mapping.exampleField]?.takeIf { it.isNotBlank() && it.length <= MAX_TEXT },
-        article = side.article,
-        pluralOnly = side.pluralOnly,
-        plurals = side.plurals,
+        extras =
+            values
+                .filter { (field, value) -> value !in field.ignored && (field.options.isEmpty() || value in field.options) }
+                .map { (field, value) -> Extra(field.name, value, field.options) },
+        note = fields.note(mapping),
         audio = clean(mapping.audioField).audio ?: wordSide.audio,
         image = clean(mapping.imageField).image ?: wordSide.image ?: meaningSide.image,
     )
 }
 
-/** What the fields for the word, its article and its plural say. */
-internal class WordSide(
-    val front: String,
-    /** What the word needs in a sentence, to be shown with the meaning. */
-    val grammar: String = "",
-    val article: Gender? = null,
-    val pluralOnly: Boolean = false,
-    val plurals: List<String>? = null,
-)
-
-internal fun withArticle(
-    articleText: String,
-    word: String,
-) = if (articleText.isEmpty() || word.startsWith("$articleText ", ignoreCase = true)) word else "$articleText $word"
-
-internal fun splitPlurals(text: String): List<String> = text.split(pluralSeparators).map(String::trim).filter(String::isNotEmpty)
+private fun Map<String, String>.note(mapping: NoteMapping) =
+    cleanField(get(mapping.noteField).orEmpty(), keepTables = true).text.ifEmpty { null }
 
 /** Both sides of a card, as Anki would show them. */
 private class CardFaces(
     val card: AnkiCard,
     private val template: AnkiTemplate,
     note: AnkiNote,
+    private val mapping: NoteMapping,
     private val fields: Map<String, String>,
     /** The fields with any content. */
     private val filled: Set<String>,
 ) {
     val key = "${note.guid}:${card.ord}"
     private val front = cleanField(question(fields::get))
+    private val note = fields.note(mapping)
 
     private fun question(field: (String) -> String?) =
         render(template.question, filled) { filters, name -> if ("type" in filters) null else field(name) }
@@ -179,19 +160,20 @@ private class CardFaces(
     ) = render(template, filled) { _, name -> if (name == "FrontSide") frontSide else field(name) }
 
     /** Which direction of the word this card asks for, null for neither. */
-    fun wordTrack(mapping: NoteMapping): TrackKind? {
+    fun wordTrack(): TrackKind? {
         // Cleaning drops whatever isn't visible: comments, scripts and attributes.
         val mark = { name: String ->
             when (name) {
                 mapping.wordField -> WORD_MARK
                 mapping.meaningField -> MEANING_MARK
+                mapping.audioField -> SOUND_MARK
                 else -> null
             }
         }
         val asked = cleanField(question(mark)).text
         val answered = cleanField(answer("", template.answer, mark)).text
         return when {
-            WORD_MARK in asked && MEANING_MARK !in asked && MEANING_MARK in answered -> TrackKind.UNDERSTAND
+            (WORD_MARK in asked || SOUND_MARK in asked) && MEANING_MARK !in asked && MEANING_MARK in answered -> TrackKind.UNDERSTAND
             MEANING_MARK in asked && WORD_MARK !in asked && WORD_MARK in answered -> TrackKind.RECALL
             else -> null
         }
@@ -199,20 +181,29 @@ private class CardFaces(
 
     fun gapCard(): DraftItem? {
         if (blank !in front.text) return null
-        val answer = cleanField(answer(""))
+        val (answer, note) = answerAndNote("")
         return blankCard(key, front.text, answer.text, front.audio ?: answer.audio)
-            ?.copy(image = front.image ?: answer.image, histories = card.histories(TrackKind.GAP))
+            ?.copy(note = note, image = front.image ?: answer.image, histories = card.histories(TrackKind.GAP))
+    }
+
+    /** The answer without the explanation, which stands alone, unless there is nothing else to show. */
+    private fun answerAndNote(frontSide: String): Pair<CardText, String?> {
+        val whole = cleanField(answer(frontSide))
+        if (note == null) return whole to null
+        val rest = cleanField(answer(frontSide) { if (it == mapping.noteField) null else fields[it] }).text
+        return if (rest.isEmpty()) whole to null else whole.copy(text = rest) to note
     }
 
     /** Null when a side has nothing to show or play. */
     fun plainCard(): DraftItem? {
-        val back = cleanField(answer(question(fields::get)))
+        val (back, note) = answerAndNote(question(fields::get))
         if (front == CardText("", null, null) || back == CardText("", null, null)) return null
         return DraftItem(
             sourceKey = key,
             kind = ItemKind.PLAIN,
             front = front.text,
             back = back.text,
+            note = note,
             audio = front.audio ?: back.audio,
             image = front.image ?: back.image,
             histories = card.histories(TrackKind.PLAIN),
@@ -238,7 +229,7 @@ internal fun gapCard(
     sentence: String,
     answer: String,
     hint: String? = null,
-    note: String? = null,
+    meaning: String? = null,
     audio: String? = null,
 ): DraftItem? {
     if (answer.isBlank() || answer.split(whitespace).size > MAX_GAP_WORDS || sentence.split(GAP).size != 2) return null
@@ -247,7 +238,7 @@ internal fun gapCard(
         kind = ItemKind.GAP,
         front = sentence.replace(GAP, answer),
         back = answer,
-        gap = Gap(sentence, answer, hint, meaning = null, note, audio),
+        gap = Gap(sentence, answer, hint, meaning, audio),
         audio = audio,
     )
 }
@@ -314,6 +305,7 @@ private fun clozeCard(
     note: AnkiNote,
     card: AnkiCard,
     type: AnkiNoteType,
+    mapping: NoteMapping,
     fields: Map<String, String>,
     filled: Set<String>,
 ): DraftItem? {
@@ -325,8 +317,11 @@ private fun clozeCard(
         cleanField(
             render(template.question, filled) { filters, name ->
                 when {
-                    "type" in filters -> null
+                    // Shown beside the sentence, not as a part of it.
+                    "type" in filters || name == mapping.meaningField -> null
+
                     "cloze" in filters -> fields[name]?.let { cloze(it, number) }?.also { answers += it.answers }?.html
+
                     else -> fields[name]
                 }
             },
@@ -334,28 +329,29 @@ private fun clozeCard(
 
     val sentence = question(card.ord + 1)
     if (answers.isEmpty()) return null
-    val note =
+    val rest =
         cleanField(
             render(template.answer, filled) { filters, name -> if ("cloze" in filters || name == "FrontSide") null else fields[name] },
         )
-    val audio = sentence.audio ?: note.audio
+    val audio = sentence.audio ?: rest.audio
     val (answer, hint) = answers.singleOrNull() ?: ("" to "")
+    val meaning = cleanField(fields[mapping.meaningField].orEmpty()).text
     val gap =
-        gapCard(key, sentence.text, cleanField(answer).text, cleanField(hint).text.ifEmpty { null }, note.text.ifEmpty { null }, audio)
+        gapCard(key, sentence.text, cleanField(answer).text, cleanField(hint).text.ifEmpty { null }, meaning.ifEmpty { null }, audio)
     val item =
         gap ?: DraftItem(
             sourceKey = key,
             kind = ItemKind.PLAIN,
             front = sentence.text,
-            back = listOf(question(null).text, note.text).filter(String::isNotEmpty).joinToString("\n"),
+            back = listOf(question(null).text, meaning).filter(String::isNotEmpty).joinToString("\n"),
             audio = audio,
         )
     val track = if (gap == null) TrackKind.PLAIN else TrackKind.GAP
-    return item.copy(image = sentence.image ?: note.image, histories = card.histories(track))
+    return item.copy(note = fields.note(mapping), image = sentence.image ?: rest.image, histories = card.histories(track))
 }
 
 /** Fills in an Anki template, from the last [ANSWER_LINE] on if it has any. [field] gets the filters and the name of `{{filter:Name}}`; [filled] fields open `{{#Name}}`. */
-private fun render(
+internal fun render(
     template: String,
     filled: Set<String>,
     field: (List<String>, String) -> String?,
@@ -394,95 +390,4 @@ private fun render(
         }
     }
     return html.toString()
-}
-
-private enum class Role(
-    names: String,
-) {
-    // In this order: "Beispiel Audio" is a recording, "Example Translation" belongs to the example.
-    AUDIO("audio|sound|aussprache|pronunciation"),
-    IMAGE("image|picture|photo|foto|^bild|bild$"),
-    EXAMPLE("example|beispiel|sentence|satz"),
-    PLURAL("plural|mehrzahl"),
-    ARTICLE("article|artikel"),
-    MEANING("meaning|bedeutung|translation|übersetzung|uebersetzung|definition"),
-    NONE("wordtype|wordclass|wortart"),
-    WORD("word|(?<!ant)wort|vokabel|vocab|german|deutsch"),
-    ;
-
-    val names = Regex(names)
-}
-
-private fun role(fieldName: String): Role? {
-    val name = fieldName.lowercase().filter(Char::isLetter)
-    return Role.entries.find { it.names.containsMatchIn(name) }
-}
-
-private const val MAX_WORDS = 4
-private val shownArticle = Regex("""\p{L}{2,4}|\p{L}['’]""")
-
-/** Of the languages people often learn, for article fields whose name says nothing. */
-private val articles =
-    "der die das le la les l' l’ el los las un una une il lo gli o a os as um uma de het een en ett the an".split(' ').toSet()
-
-private fun hasLetter(text: String) = text.any(Char::isLetter)
-
-private fun looksLikeWord(text: String) = hasLetter(text) && text.split(whitespace).size <= MAX_WORDS && blank !in text
-
-private fun <T> Collection<T>.mostly(test: (T) -> Boolean) = count(test) * 2 > size
-
-/** Goes by the names of the fields first, in German and English, and by what [samples] of the type contain second. */
-fun guessMapping(
-    type: AnkiNoteType,
-    samples: List<AnkiNote>,
-): NoteMapping {
-    val texts = type.fields.withIndex().associate { (at, name) -> name to samples.map { cleanField(it.fields.getOrElse(at) { "" }) } }
-    val roles = type.fields.associateWith(::role)
-
-    fun named(role: Role) = type.fields.filter { roles[it] == role }
-
-    fun written(name: String) = texts.getValue(name).map { it.text }.filter(String::isNotEmpty)
-
-    fun hasArticles(name: String) = written(name).mostly { it.lowercase() in articles }
-
-    val media =
-        type.fields.filter { name ->
-            texts.getValue(name).let { all ->
-                all.any { it.audio ?: it.image != null } &&
-                    written(name).isEmpty()
-            }
-        }
-    val unnamed = type.fields.filter { roles[it] == null && it !in media }
-    // Two fields are a question and an answer, even if the question is about articles.
-    val article =
-        named(Role.ARTICLE).find { name -> written(name).run { isEmpty() || mostly(shownArticle::matches) } }
-            ?: unnamed.takeIf { it.size > 2 }?.find(::hasArticles)
-
-    val rest = (unnamed - setOfNotNull(article)).ifEmpty { type.fields }
-    val lettered = rest.filter { written(it).mostly(::hasLetter) }.ifEmpty { rest }
-    val word =
-        named(Role.WORD).firstOrNull()
-            ?: (lettered - named(Role.MEANING).toSet()).ifEmpty { rest }.maxByOrNull { name ->
-                written(name).count { looksLikeWord(it) && looksGerman(it) }
-            }
-            ?: ""
-    val meaning = named(Role.MEANING).firstOrNull() ?: (lettered + rest).find { it != word } ?: type.fields.find { it != word } ?: word
-
-    val taken = setOf(word, meaning)
-    val pairs = texts[word].orEmpty().zip(texts[meaning].orEmpty())
-    return NoteMapping(
-        noteTypeKey = type.id.toString(),
-        isWords = !type.isCloze && word != meaning && pairs.mostly { (a, b) -> looksLikeWord(a.text) && hasLetter(b.text) },
-        wordField = word,
-        meaningField = meaning,
-        articleField = article,
-        pluralField = named(Role.PLURAL).firstOrNull(),
-        exampleField = named(Role.EXAMPLE).firstOrNull(),
-        audioField =
-            named(Role.AUDIO).run { find { Role.EXAMPLE.names !in it.lowercase() } }
-                ?: (media - taken).find { name -> roles[name] == null && texts.getValue(name).any { it.audio != null } },
-        imageField =
-            named(Role.IMAGE).firstOrNull()
-                ?: (media - taken).find { name -> roles[name] == null && texts.getValue(name).any { it.image != null } },
-    )
 }

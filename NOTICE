@@ -1,20 +1,5 @@
 Ankim includes the work of others.
 
-German nouns (app/src/main/assets/nouns.tsv.gz)
-
-  The genders and plurals of German nouns come from Wiktionary, https://en.wiktionary.org,
-  by its contributors, under the Creative Commons Attribution-ShareAlike 4.0 International
-  licence (CC BY-SA 4.0): https://creativecommons.org/licenses/by-sa/4.0/
-
-  The data was extracted by Wiktextract (https://github.com/tatuylonen/wiktextract) and
-  published at https://kaikki.org/dictionary/German/.
-
-  Changes: the data was filtered to nouns, their genders and their plurals. Rare, dated and
-  regional genders were removed, and so were nouns whose gender was not clear. The script that
-  does this is tools/build_nouns.py.
-
-  The resulting file, nouns.tsv.gz, is available under the same licence, CC BY-SA 4.0.
-
 fsrs 7.0.0 (https://github.com/open-spaced-repetition/fsrs-rs)
 
 BSD 3-Clause License
