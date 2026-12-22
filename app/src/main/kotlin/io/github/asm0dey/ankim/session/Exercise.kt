@@ -1,10 +1,10 @@
 package io.github.asm0dey.ankim.session
 
+import io.github.asm0dey.ankim.data.Extra
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
-import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.importer.GAP
 import io.github.asm0dey.ankim.importer.beforeWord
 import kotlin.math.abs
@@ -37,8 +37,13 @@ sealed interface Exercise {
         /** Has [GAP] where the answer belongs if it is a sentence with a gap. */
         val prompt: String,
         val hint: String?,
+        /** The last one is without a value before the word. */
         val accepted: List<String>,
         val allowTypo: Boolean,
+        /** Other words of the deck with the same meaning, as the deck writes them. */
+        val alsoFits: List<String> = emptyList(),
+        /** Forms and words that are one letter away from the answer, and never a typo. */
+        val notTypos: List<String> = emptyList(),
         override val label: String? = null,
     ) : Exercise
 
@@ -62,6 +67,15 @@ private const val MAX_OPTION = 300
 /** The best options come from this many random ones, so that they aren't the same every time. */
 private const val SAMPLE = 50
 
+/** Wrong values are chosen from this many made-up ones. */
+private const val MADE_UP = 5
+
+/** The most frequent changes that are tried on a word. */
+private const val MAX_CHANGES = 30
+
+/** A shorter beginning or end can be the same by chance. */
+private const val MIN_SAME = 3
+
 /** How many are looked at before giving up. */
 private const val MAX_SAMPLED = 300
 
@@ -82,6 +96,7 @@ fun exerciseFor(
 ): Exercise {
     val s90 = if (track.memory == null) 0f else track.s90
     val isNew = s90 < LEARNING_DAYS
+    val neighbours by lazy { Neighbours(item, pool) }
 
     fun flip(
         front: String,
@@ -91,7 +106,8 @@ fun exerciseFor(
 
     return when (track.kind) {
         TrackKind.UNDERSTAND -> {
-            val options = if (mode == Mode.FLIP || s90 >= STRONG_DAYS) null else options(item.back, item, pool, random) { it.back }
+            val isFlip = mode == Mode.FLIP || s90 >= STRONG_DAYS
+            val options = if (isFlip) null else neighbours.options(item.back, random) { it.back }
             options?.let { Exercise.Pick(track.id, item.id, item.front, it, item.back, sayFirst = canSpeak && !isNew) }
                 ?: flip(item.front, item.back)
         }
@@ -104,13 +120,23 @@ fun exerciseFor(
                 }
 
                 isNew -> {
-                    options(item.front, item, pool, random) { other -> other.front.takeIf { (other.valueBefore() != null) == hasValue } }
+                    neighbours
+                        .options(item.front, random) { other -> other.front.takeIf { (other.valueBefore() != null) == hasValue } }
                         ?.let { Exercise.Pick(track.id, item.id, item.back, it, item.front, sayFirst = false) }
                 }
 
                 isTypable(item.front) -> {
                     val accepted = acceptedWords(item)
-                    Exercise.Type(track.id, item.id, item.back, null, accepted, allowTypo = !isOtherValueATypo(item, accepted))
+                    Exercise.Type(
+                        track.id,
+                        item.id,
+                        item.back,
+                        null,
+                        accepted,
+                        allowTypo = true,
+                        neighbours.alsoFits(accepted),
+                        neighbours.notTypos(accepted),
+                    )
                 }
 
                 else -> {
@@ -130,13 +156,13 @@ fun exerciseFor(
 
                 extra.options.isNotEmpty() -> {
                     extra.options
-                        .filter { it == extra.value || checkTyped(it, listOf(extra.value), allowTypo = false).rating == Rating.AGAIN }
-                        .distinct()
+                        .filter { it == extra.value || !isRight(it, extra.value) }
+                        .distinctBy(::answerKeys)
                         .takeIf { it.size > 1 && extra.value in it && extra.value.isNotBlank() }
                 }
 
                 isNew -> {
-                    options(extra.value, item, pool, random) { other -> other.extras.find { it.name == extra.name }?.value }
+                    neighbours.values(extra, random)
                 }
 
                 isTypable(extra.value) -> {
@@ -177,62 +203,182 @@ private fun acceptedWords(item: Item): List<String> {
     return listOf("${value.replace(punctuation, " ").trim()} $word", word)
 }
 
-private fun isOtherValueATypo(
-    item: Item,
-    accepted: List<String>,
-): Boolean {
-    val extra = item.valueBefore() ?: return false
-    val word = item.front.withoutStart(extra.value)
-    return (extra.options - extra.value).any { checkTyped("$it $word", accepted, allowTypo = true).rating == Rating.HARD }
-}
-
 private fun isTypable(answer: String): Boolean {
     val words = withoutOptional(normalized(answer)).split(whitespace).filter(::hasText)
     return answer.isNotBlank() && words.size <= MAX_TYPED_WORDS && words.all { it.codePointCount(0, it.length) <= MAX_TYPED_LENGTH }
 }
 
-/** [answer] and the [text]s of other items that can't be right, too. Null when there aren't enough. */
-private fun options(
-    answer: String,
-    item: Item,
-    pool: List<Item>,
-    random: Random,
-    text: (Item) -> String?,
-): List<String>? {
-    if (listOf(answer, item.front, item.back).any { it.isBlank() || it.length > MAX_OPTION }) return null
-    val names = item.extras.map { it.name }
-    val fronts = answerKeys(item.word())
-    val meanings = answerKeys(item.back)
-    val options = mutableListOf(answer)
-    val taken = answerKeys(answer).toMutableSet()
-    pool
-        .filter { it.kind == item.kind && it.front.length <= MAX_OPTION && it.back.length <= MAX_OPTION }
-        .mapNotNull { other -> text(other)?.takeIf { it.isNotBlank() && it.length <= MAX_OPTION }?.let { other to it } }
-        .shuffled(random)
-        .distinctBy { (_, option) -> option }
-        .sortedBy { (other) -> other.extras.map { it.name } != names }
-        .take(MAX_SAMPLED)
-        .chunked(SAMPLE)
-        .asSequence()
-        .flatMap { sample ->
-            sample.sortedWith(
-                compareBy({ (other) -> other.extras.map { it.name } != names }, { (_, option) ->
-                    abs(option.length - answer.length)
-                }),
-            )
-        }.forEach { (other, option) ->
-            if (options.size == OPTIONS) return@forEach
-            val keys = answerKeys(option)
-            if (keys.any(taken::contains) || answerKeys(other.word()).any(fronts::contains) ||
-                answerKeys(other.back).any(meanings::contains)
-            ) {
-                return@forEach
-            }
-            options += option
-            taken += keys
-        }
-    return options.takeIf { it.size == OPTIONS }?.shuffled(random)
-}
-
 /** Without the value before it, because the same word with another value looks the same. */
 private fun Item.word() = valueBefore()?.let { front.withoutStart(it.value) } ?: front
+
+private class Note(
+    val item: Item,
+) {
+    val word = item.word()
+}
+
+/** What the deck says about [item] and the words around it. */
+private class Neighbours(
+    private val item: Item,
+    pool: List<Item>,
+) {
+    private val word = item.word()
+
+    /** Always in the same order, so that chance alone decides. */
+    private val notes =
+        pool
+            .filter { it.kind == item.kind && it.front.length <= MAX_OPTION && it.back.length <= MAX_OPTION }
+            .sortedBy { it.id }
+            .map(::Note)
+
+    private val sameWord = AnswerSet(listOf(word)).let { words -> notes.filter { words.shares(it.word) } }
+    private val sameMeaning by lazy { AnswerSet(listOf(item.back)).let { meanings -> notes.filter { meanings.shares(it.item.back) } } }
+
+    fun alsoFits(accepted: List<String>): List<String> {
+        val right = AnswerSet(accepted).keys
+        return sameMeaning.flatMap { acceptedWords(it.item) }.distinct().filterNot { right.containsAll(answerKeys(it)) }
+    }
+
+    /** Other values before the word, its forms, and other words, if they are close to an answer. */
+    fun notTypos(accepted: List<String>): List<String> {
+        val right = AnswerSet(accepted)
+        val before = item.valueBefore()
+        val withOtherValues = before?.run { options - value }.orEmpty().map { "$it $word" }
+        val forms = item.extras.filter { it.options.isEmpty() }.map { it.value }
+        val words = (notes.map { it.word } + forms).filter(right::isClose)
+        val withValue = if (before == null) emptyList() else words.map { "${before.value} $it" }
+        return (withOtherValues.filter(right::isClose) + words + withValue).distinct()
+    }
+
+    /** [answer] and the [text]s of other items that can't be right, too. Null when there aren't enough. */
+    fun options(
+        answer: String,
+        random: Random,
+        text: (Item) -> String?,
+    ): List<String>? = options(answer, emptyList(), answerKeys(answer), random, text)
+
+    /** The value of [extra] and wrong ones: made up, or else those of other words. */
+    fun values(
+        extra: Extra,
+        random: Random,
+    ): List<String>? {
+        // Another note can have another right value for the same word.
+        val taken = (sameWord.map { it.item } + item).flatMap { it.extras }.flatMapTo(HashSet()) { answerKeys(it.value) }
+        return options(extra.value, madeUp(extra.name), taken, random) { other -> other.extras.find { it.name == extra.name }?.value }
+    }
+
+    private fun options(
+        answer: String,
+        preferred: List<String>,
+        excluded: Set<String>,
+        random: Random,
+        text: (Item) -> String?,
+    ): List<String>? {
+        if (listOf(answer, item.front, item.back).any { it.isBlank() || it.length > MAX_OPTION }) return null
+        val taken = excluded.toMutableSet()
+
+        fun isNew(option: String): Boolean {
+            val keys = answerKeys(option)
+            return keys.none(taken::contains).also { if (it) taken += keys }
+        }
+
+        val made =
+            preferred
+                .asSequence()
+                .filter(::isNew)
+                .take(MADE_UP)
+                .toList()
+                .shuffled(random)
+        val wrong = (made.asSequence() + others(answer, random, text).filter(::isNew)).take(OPTIONS - 1).toList()
+        return (wrong + answer).takeIf { it.size == OPTIONS }?.shuffled(random)
+    }
+
+    /** The [text]s of notes with another word and another meaning, those like [answer] first. */
+    private fun others(
+        answer: String,
+        random: Random,
+        text: (Item) -> String?,
+    ): Sequence<String> {
+        // What the word means in any of its notes, and every word for the asked meaning.
+        val meanings = AnswerSet(sameWord.map { it.item.back } + item.back)
+        val words = AnswerSet(sameMeaning.map { it.word } + word)
+        val names = item.extras.map { it.name }
+        return notes
+            .filter { !words.shares(it.word) && !meanings.shares(it.item.back) }
+            .mapNotNull { note -> text(note.item)?.takeIf { it.isNotBlank() && it.length <= MAX_OPTION }?.let { note.item to it } }
+            .shuffled(random)
+            .distinctBy { (_, option) -> option }
+            .sortedBy { (other) -> other.extras.map { it.name } != names }
+            .take(MAX_SAMPLED)
+            .chunked(SAMPLE)
+            .asSequence()
+            .flatMap { sample ->
+                sample
+                    .sortedWith(
+                        compareBy({ (other) -> other.extras.map { it.name } != names }, { (_, option) ->
+                            abs(option.length - answer.length)
+                        }),
+                    ).map { it.second }
+            }
+    }
+
+    /** What the word's value would be if it changed like other words of the deck, the likeliest first. */
+    private fun madeUp(field: String): List<String> {
+        val word = stem(word)
+        val last = word.lastOrNull() ?: return emptyList()
+        // How often each change happens after the same last letter, and at all.
+        val counts = HashMap<Change, IntArray>()
+        val values = ArrayList<String>()
+        for (note in notes) {
+            val value =
+                note.item.extras
+                    .find { it.name == field }
+                    ?.value ?: continue
+            val other = stem(note.word)
+            values += value
+            val count = counts.getOrPut(changeOf(other, value) ?: continue) { IntArray(2) }
+            if (other.last() == last) count[0]++
+            count[1]++
+        }
+        return counts.entries
+            .filter { (change) -> word.length > change.removed.length && word.endsWith(change.removed) }
+            // One that happens once is an exception.
+            .sortedWith(
+                compareBy({ (_, count) -> count[1] == 1 }, { (_, count) -> -count[0] }, { (_, count) -> -count[1] }, { "${it.key}" }),
+            ).take(MAX_CHANGES)
+            .map { (change, count) ->
+                val value = change.before + word.dropLast(change.removed.length) + change.added
+                val ending = value.takeLast(maxOf(change.added.length + 1, MIN_SAME))
+                Triple(value, count[1] == 1, values.none { it.endsWith(ending) })
+            }
+            // Those that end like a real value come first.
+            .sortedWith(compareBy({ it.second }, { it.third }))
+            .map { it.first }
+    }
+}
+
+/** How a word becomes its value: [removed] goes from its end. */
+private data class Change(
+    val before: String,
+    val removed: String,
+    val added: String,
+)
+
+/** Null when the two have nothing in common, or the value has more than words in it. */
+private fun changeOf(
+    word: String,
+    value: String,
+): Change? {
+    if (word.isEmpty() || value.isEmpty() || !hasText(value.takeLast(1))) return null
+    val start = word.commonPrefixWith(value)
+    if (start.length < MIN_SAME) {
+        for (length in word.length downTo MIN_SAME) {
+            val at = value.indexOf(word.take(length))
+            if (at > 0) return Change(value.take(at), word.drop(length), value.drop(at + length))
+        }
+    }
+    return if (start.isEmpty()) null else Change("", word.drop(start.length), value.drop(start.length))
+}
+
+/** Without what isn't a part of the word itself. */
+private fun stem(word: String) = if (word.none { it in "|+([{" }) word else withoutOptional(normalized(word)).replace("|", "")

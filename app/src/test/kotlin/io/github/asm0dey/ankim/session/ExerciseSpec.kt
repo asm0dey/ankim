@@ -68,6 +68,12 @@ private class Language(
     val synonyms: Pair<Item, Item>,
     val sentence: Item,
     val gap: Item,
+    /** A word and its plural. */
+    val homonym: Pair<String, String>,
+    /** A word, its plural and another word, each one letter apart. */
+    val nearlySame: Triple<String, String, String>,
+    /** Words with plurals. */
+    val made: List<Pair<String, String>>,
     others: List<Item>,
 ) {
     val pool = others + noun + synonyms.toList() + sentence + gap
@@ -107,6 +113,20 @@ private val german =
             synonyms = noun("das Teil", "piece", "Teile") to noun("das Stück", "piece, play", "Stücke"),
             sentence = word("Wir gehen heute nach Hause.", "We are going home today."),
             gap = gap("Ich helfe […] Mann.", "dem", "der"),
+            homonym = "die Bank" to "Banken",
+            nearlySame = Triple("die Kirche", "Kirchen", "der Kirsche"),
+            made =
+                listOf(
+                    "die Schere" to "Scheren",
+                    "die Lampe" to "Lampen",
+                    "die Wolke" to "Wolken",
+                    "das Café" to "Cafés",
+                    "das Auto" to "Autos",
+                    "das Messer" to "Messer",
+                    "das Kind" to "Kinder",
+                    "der Tisch" to "Tische",
+                    "die Frau" to "Frauen",
+                ),
             others =
                 listOf(
                     noun("die Lampe", "lamp", "Lampen"),
@@ -139,6 +159,19 @@ private val spanish =
             synonyms = noun("el coche", "car", "coches") to noun("el carro", "cart; car", "carros"),
             sentence = word("Hoy nos vamos a casa.", "We are going home today."),
             gap = gap("Vivo en […] casas.", "las", "la"),
+            homonym = "el banco" to "bancos",
+            nearlySame = Triple("la puerta", "puertas", "el puerto"),
+            made =
+                listOf(
+                    "la ventana" to "ventanas",
+                    "la mesa" to "mesas",
+                    "el árbol" to "árboles",
+                    "la crisis" to "crisis",
+                    "la cinta" to "cintillas",
+                    "el pez" to "peces",
+                    "el rubí" to "rubíes",
+                    "el papel" to "papeles",
+                ),
             others =
                 listOf(
                     noun("la mesa", "table", "mesas"),
@@ -216,6 +249,25 @@ class ExerciseSpec :
             pick.options.forAll { it.startsWith("noun") shouldBe true }
         }
 
+        test("a choice that is written in two ways appears once") {
+            val item = word("die Lampe", "lamp").copy(extras = listOf(Extra(ARTICLE, "die", listOf("Die", "die", "der", "Der", "das"))))
+            german.ask(item, TrackKind.FIELD, field = ARTICLE).shouldBeInstanceOf<Exercise.Pick>().options shouldBe
+                listOf("die", "der", "das")
+        }
+
+        test("a value with a word of its own before it") {
+            val nouns = listOf("mesa", "silla", "cama", "puerta").map { word("la $it", "$it meaning", "las ${it}s", spanish.articles) }
+            val pick =
+                spanish.ask(
+                    nouns[0],
+                    TrackKind.FIELD,
+                    field = PLURAL,
+                    pool =
+                        nouns + word("la luz", "light", "las luces", spanish.articles),
+                )
+            pick.shouldBeInstanceOf<Exercise.Pick>().answer shouldBe "las mesas"
+        }
+
         test("strange items get some exercise") {
             val texts = listOf("", "…", "+Akk", "()", "|", "der ", "a".repeat(20_000), "a,".repeat(10_000))
             for (front in texts) {
@@ -245,7 +297,7 @@ class ExerciseSpec :
         }
     })
 
-private fun Exercise.Type.check(typed: String) = checkTyped(typed, accepted, allowTypo, hint).rating
+private fun Exercise.Type.check(typed: String) = checkTyped(typed, this).rating
 
 private suspend fun FunSpecContainerScope.rules(language: Language) {
     val noun = language.noun
@@ -389,7 +441,7 @@ private suspend fun FunSpecContainerScope.rules(language: Language) {
         for (item in language.pool.filter { it.kind == ItemKind.WORD }) {
             for ((kind, field) in kinds) {
                 val pick = language.ask(item, kind, field = field) as? Exercise.Pick ?: continue
-                (pick.options - pick.answer).forAll { checkTyped(it, listOf(pick.answer), false).rating shouldBe Rating.AGAIN }
+                (pick.options - pick.answer).forAll { isRight(it, pick.answer) shouldBe false }
             }
         }
         val amount = word("x", "y", "-e, -en")
@@ -397,11 +449,93 @@ private suspend fun FunSpecContainerScope.rules(language: Language) {
         language.ask(amount, TrackKind.FIELD, field = PLURAL, pool = values).shouldBeInstanceOf<Exercise.Flip>()
     }
 
+    test("the order of the pool changes nothing") {
+        for (item in listOf(noun, language.synonyms.first)) {
+            for ((kind, field) in listOf(TrackKind.UNDERSTAND to "", TrackKind.RECALL to "", TrackKind.FIELD to PLURAL)) {
+                for (s90 in listOf(null, 3f)) {
+                    repeat(10) { seed ->
+                        language.ask(item, kind, s90, field, seed = seed, pool = language.pool.reversed()) shouldBe
+                            language.ask(item, kind, s90, field, seed = seed)
+                    }
+                }
+            }
+        }
+    }
+
+    test("a word with two notes is right for both of its meanings") {
+        val (front, plural) = language.homonym
+        val first = word(front, "bank", plural, language.articles)
+        val second = word(front, "bench", "${plural}x", language.articles)
+        val synonym = word("${language.articles[1]} Sitz", "bench", "Sitze", language.articles)
+        val pool = language.pool + first + second + synonym
+        repeat(100) { seed ->
+            val words = language.ask(synonym, TrackKind.RECALL, pool = pool, seed = seed).shouldBeInstanceOf<Exercise.Pick>()
+            words.options shouldNotContainAnyOf listOf(front)
+            val meanings = language.ask(first, TrackKind.UNDERSTAND, pool = pool, seed = seed).shouldBeInstanceOf<Exercise.Pick>()
+            meanings.options shouldNotContainAnyOf listOf("bench")
+            val plurals = language.ask(first, TrackKind.FIELD, field = PLURAL, pool = pool, seed = seed)
+            plurals.shouldBeInstanceOf<Exercise.Pick>().options shouldNotContainAnyOf listOf("${plural}x")
+        }
+    }
+
+    test("another word of the deck with the same meaning fits, too") {
+        val (one, other) = language.synonyms
+        val type = language.ask(one, TrackKind.RECALL, 3f).shouldBeInstanceOf<Exercise.Type>()
+        val wanted = one.front.substringAfter(' ')
+        for (typed in listOf(other.front, other.front.substringAfter(' '))) {
+            checkTyped(typed, type) shouldBe Verdict(null, "That fits too. This one starts with “${wanted[0]}”.")
+        }
+        type.check(wanted) shouldBe Rating.GOOD
+        type.check(noun.front) shouldBe Rating.AGAIN
+        language.ask(noun, TrackKind.RECALL, 3f).shouldBeInstanceOf<Exercise.Type>().alsoFits shouldBe emptyList()
+    }
+
+    test("a form of the word or another word is no typo") {
+        val (front, plural, similar) = language.nearlySame
+        val item = word(front, "asked", plural, language.articles)
+        val type = language.ask(item, TrackKind.RECALL, 3f, pool = language.pool + item + word(similar, "other", null, language.articles))
+        type.shouldBeInstanceOf<Exercise.Type>()
+        val article = front.substringBefore(' ')
+        val word = front.substringAfter(' ')
+        val otherWord = similar.substringAfter(' ')
+        for (typed in listOf(plural, "$article $plural", similar, otherWord, "$article $otherWord")) type.check(typed) shouldBe Rating.AGAIN
+        type.check(word.dropLast(2) + word.last()) shouldBe Rating.HARD
+        type.check("$article ${word}x") shouldBe Rating.HARD
+    }
+
+    test("wrong values are made the way the deck makes right ones") {
+        val nouns = language.made.map { (front, plural) -> word(front, "meaning of $front", plural, language.articles) }
+        val asked = nouns[0]
+        val seen = HashSet<String>()
+        repeat(50) { seed ->
+            val pick = language.ask(asked, TrackKind.FIELD, field = PLURAL, pool = nouns, seed = seed).shouldBeInstanceOf<Exercise.Pick>()
+            pick.options shouldHaveSize 4
+            pick.options shouldContain asked.extras[1].value
+            pick.options.forAll { it.take(4) shouldBe asked.front.substringAfter(' ').take(4) }
+            seen += pick.options
+        }
+        // None is another value that the word has.
+        val taken = (seen - asked.extras[1].value).first()
+        val withOther = asked.copy(extras = asked.extras + Extra("Other", taken, emptyList()))
+        repeat(50) { seed ->
+            val pick =
+                language
+                    .ask(
+                        withOther,
+                        TrackKind.FIELD,
+                        field = PLURAL,
+                        pool = nouns,
+                        seed = seed,
+                    ).shouldBeInstanceOf<Exercise.Pick>()
+            pick.options shouldNotContainAnyOf listOf(taken)
+        }
+    }
+
     test("fewer than four options give a card to flip") {
         val few = language.pool.filter { it.extras.isNotEmpty() && it != noun }.take(2) + noun
         language.ask(noun, TrackKind.UNDERSTAND, pool = few) shouldBe Exercise.Flip(1000 + noun.id, noun.id, noun.front, noun.back)
         language.ask(noun, TrackKind.RECALL, pool = few) shouldBe Exercise.Flip(1000 + noun.id, noun.id, noun.back, noun.front)
-        language.ask(noun, TrackKind.FIELD, field = PLURAL, pool = few) shouldBe
+        language.ask(noun, TrackKind.FIELD, field = PLURAL, pool = listOf(noun)) shouldBe
             Exercise.Flip(1000 + noun.id, noun.id, noun.front, noun.extras[1].value, PLURAL)
         language.ask(noun, TrackKind.FIELD, field = ARTICLE, pool = few).shouldBeInstanceOf<Exercise.Pick>()
     }

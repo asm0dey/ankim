@@ -36,6 +36,15 @@ private suspend fun FunSpecContainerScope.allGood(vararg answers: Pair<String, S
 private suspend fun FunSpecContainerScope.allWrong(vararg answers: Pair<String, String>) =
     check(*answers.map { (typed, accepted) -> answer(typed, accepted, true, Rating.AGAIN) }.toTypedArray())
 
+private fun checkTyped(
+    typed: String,
+    accepted: List<String>,
+    allowTypo: Boolean,
+    hint: String? = null,
+    alsoFits: List<String> = emptyList(),
+    notTypos: List<String> = emptyList(),
+) = checkTyped(typed, Exercise.Type(1, 1, "prompt", hint, accepted, allowTypo, alsoFits, notTypos))
+
 class AnswerCheckSpec :
     FunSpec({
         context("the table of the plan") {
@@ -114,6 +123,116 @@ class AnswerCheckSpec :
                 " " to "?",
                 "buena amigo" to "bueno|buena amigo|amiga",
             )
+        }
+
+        context("a part of a sentence isn't the whole, whatever ends or closes it") {
+            allWrong(
+                "bitte" to "„Die Speisekarte, bitte.“",
+                "bitte" to "\"Die Speisekarte, bitte.\"",
+                "bitte" to "»Die Speisekarte, bitte!« (formal)",
+                "bitte" to "Die Speisekarte; bitte.",
+                "por favor" to "«La cuenta, por favor.»",
+                "por favor" to "“¡La cuenta, por favor!”",
+                "جناب" to "شکریہ، جناب۔",
+                "Γιάννη" to "Εσύ, Γιάννη\u037E",
+                "պարոն" to "Այո, պարոն։",
+                "gut" to "Also …, gut.",
+            )
+            allGood(
+                "Die Speisekarte, bitte" to "„Die Speisekarte, bitte.“",
+                "laufen" to "gehen, laufen …",
+                "laufen" to "gehen, laufen...",
+                "correr" to "andar, correr…",
+                "ለ" to "ሀ፣ ለ",
+                "ለ" to "ሀ፤ ለ",
+                "պարոն" to "այո՝ պարոն",
+            )
+        }
+
+        test("another form or another word of the deck is no typo") {
+            val notTypos = listOf("Kirchen", "die Kirchen", "Kirsche", "die Kirsche")
+            for (typed in listOf("Kirchen", "die kirchen", "Kirsche", "die Kirsche")) {
+                checkTyped(typed, listOf("die Kirche", "Kirche"), true, notTypos = notTypos) shouldBe Verdict(Rating.AGAIN)
+            }
+            checkTyped("Kirhce", listOf("die Kirche", "Kirche"), true, notTypos = notTypos) shouldBe Verdict(Rating.HARD)
+            checkTyped("puerto", listOf("la puerta", "puerta"), true, notTypos = listOf("puerto")) shouldBe Verdict(Rating.AGAIN)
+        }
+
+        test("another word that fits gets a second try") {
+            val german = listOf("an|bieten", "bieten")
+            checkTyped("anbieten", listOf("vor|schlagen"), true, alsoFits = german) shouldBe
+                Verdict(null, "That fits too. This one starts with “v”.")
+            checkTyped("Bieten", listOf("vor|schlagen"), true, alsoFits = german).rating shouldBe null
+            checkTyped("vorschlagen", listOf("vor|schlagen"), true, alsoFits = german) shouldBe Verdict(Rating.GOOD)
+            checkTyped("vorschlage", listOf("vor|schlagen"), true, alsoFits = german) shouldBe Verdict(Rating.HARD)
+            checkTyped("coche", listOf("el auto", "auto"), true, alsoFits = listOf("el coche", "coche")) shouldBe
+                Verdict(null, "That fits too. This one starts with “a”.")
+            checkTyped("coche", listOf("¿(el) Óscar?"), true, alsoFits = listOf("coche")).note shouldBe
+                "That fits too. This one starts with “Ó”."
+            // Without its lead value, it is the same word.
+            checkTyped("Band", listOf("die Band", "Band"), true, alsoFits = listOf("der Band", "Band")) shouldBe Verdict(Rating.GOOD)
+        }
+
+        test("comparing with a whole deck takes a shorter way to the same result") {
+            val texts =
+                listOf(
+                    "Straße",
+                    "strasse",
+                    "vecino, amiga",
+                    "Amiga!",
+                    "ab-, zu",
+                    "zu",
+                    "Wie geht’s?",
+                    "wie gehts",
+                    "ΟΔΟΣ, οδός",
+                    "οδοσ",
+                    "ја, ты",
+                    "ты",
+                    "食べる",
+                    "食べる（たべる）",
+                    "a,, b",
+                    ", a",
+                    "a;b",
+                    "ﬁn, x",
+                    "fin",
+                    "ı, I, İ",
+                    "i",
+                    "ﾊﾟｽ, ﾊ",
+                    "パス",
+                    "ко\u0301шка",
+                    "кошка",
+                    "Ja, gut.",
+                    "gut",
+                    "a|b",
+                    "ab",
+                    "Kirche",
+                    "Kirsche",
+                    "Kirchen",
+                    "Krische",
+                    "iKrche",
+                    "Kirceh",
+                    "die Kirche",
+                    "Kirhe, Dom",
+                    "Dom",
+                    "",
+                    "…",
+                    "?",
+                    "!?",
+                    "- ?",
+                )
+            for (one in texts) {
+                val set = AnswerSet(listOf(one))
+                for (other in texts) {
+                    set.shares(other) shouldBe answerKeys(one).any(answerKeys(other)::contains)
+                    val isTypo = checkTyped(other, listOf(one), true).rating == Rating.HARD
+                    if (isTypo) set.isClose(other) shouldBe true
+                }
+            }
+            for (typo in listOf("Kirsche", "Kirchen", "iKrche", "Kirceh", "Kirhe, Dom")) {
+                AnswerSet(listOf("Kirche")).isClose(typo) shouldBe true
+            }
+            AnswerSet(listOf("Kirche")).isClose("Kirche") shouldBe false
+            AnswerSet(listOf("Kirche")).isClose("Dom") shouldBe false
         }
 
         test("without any letter, the text itself counts") {
