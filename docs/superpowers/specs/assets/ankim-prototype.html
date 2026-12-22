@@ -1,0 +1,169 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Ankim prototype</title><style>*{box-sizing:border-box;margin:0;padding:0}body{padding:2rem;font-family:sans-serif}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap">
+<style>
+  .kz { --primary:#4F46E5; --fg:#312E81; --bg:#EEF2FF; --line:#C7D2FE; --muted:#475569; --good:#166534; --bad:#B91C1C; display: flex; flex-wrap: wrap; gap: 48px; }
+  .side { flex: 1 1 280px; max-width: 420px; }
+  .side h2 { margin-bottom: 8px; }
+  .side p { line-height: 1.5; margin-bottom: 20px; }
+  .side fieldset { border: 0; display: grid; gap: 4px; }
+  .side legend { font-weight: 700; margin-bottom: 8px; }
+  .side label { min-height: 44px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+  .phone { width: 360px; height: 690px; background: var(--bg); color: var(--fg); border: 4px solid #fff; border-radius: 44px; padding: 20px; display: flex; flex-direction: column; gap: 16px; font: 600 16px/1.4 Nunito, sans-serif; box-shadow: 0 12px 28px rgba(49,46,129,.25); }
+  .phone h3 { font: 600 24px/1.25 Fredoka, sans-serif; }
+  .phone button { font: 600 18px Fredoka, sans-serif; min-height: 52px; border: 0; border-radius: 20px; background: #fff; color: var(--fg); box-shadow: 0 5px 0 var(--line); cursor: pointer; padding: 8px 14px; transition: box-shadow .1s, translate .1s; }
+  .phone button:active { translate: 0 4px; box-shadow: 0 1px 0 var(--line); }
+  .phone button.main { background: var(--primary); color: #fff; box-shadow: 0 5px 0 #3730A3, inset 0 3px 4px rgba(255,255,255,.35); }
+  .phone button.quiet { background: none; box-shadow: none; font: 700 14px Nunito, sans-serif; text-decoration: underline; min-height: 44px; }
+  .phone :focus-visible { outline: 3px solid #F59E0B; outline-offset: 3px; }
+  .note { border-radius: 20px; padding: 12px 16px; background: #fff; box-shadow: 0 4px 0 var(--line); font-size: 15px; min-height: 86px; }
+  .note b { display: block; font: 600 16px Fredoka, sans-serif; }
+  .scene { background: #A9D8FF; border-radius: 28px; border: 4px solid #fff; padding: 12px 8px 16px; text-align: center; box-shadow: 0 6px 0 var(--line), inset 0 -8px 14px rgba(49,46,129,.12), inset 0 6px 10px rgba(255,255,255,.55); }
+  .scene svg { width: 100%; height: 180px; display: block; }
+  .scene strong { font: 700 56px/1 Fredoka, sans-serif; display: block; }
+  .scene.frost { background: #DDF3FF; border-color: #F4FBFF; position: relative; }
+  .scene.frost::before { content: ''; position: absolute; inset: 0 0 auto; height: 34px; border-radius: 24px 24px 0 0; background: #fff; clip-path: polygon(0 0,100% 0,100% 45%,95% 100%,90% 40%,84% 70%,78% 35%,70% 90%,63% 38%,55% 62%,47% 35%,39% 95%,32% 40%,25% 68%,18% 36%,10% 100%,4% 42%,0 60%); }
+  .stack { display: grid; gap: 14px; }
+  .end { margin-top: auto; padding-bottom: 6px; }
+  .bar { height: 16px; border-radius: 99px; background: #fff; overflow: hidden; flex: 1; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: var(--primary); transform-origin: left; transition: transform .3s ease-out; }
+  .top { display: flex; gap: 12px; align-items: center; }
+  .top button { min-width: 48px; min-height: 48px; padding: 0; }
+  .big { font: 700 34px/1.25 Fredoka, sans-serif; text-align: center; padding: 26px 8px; background: #fff; border-radius: 28px; box-shadow: 0 6px 0 var(--line); }
+  .big small { display: block; font: 700 15px Nunito, sans-serif; color: var(--muted); margin-top: 6px; }
+  .phone input { font: 600 22px Fredoka, sans-serif; width: 100%; min-height: 56px; border: 3px solid #6366F1; border-radius: 18px; padding: 8px 16px; background: #fff; color: var(--fg); }
+  .fb { margin: auto -20px -20px; padding: 18px 20px 26px; border-radius: 28px 28px 40px 40px; display: grid; gap: 12px; background: #fff; animation: up .2s ease-out; }
+  .fb b { font: 600 20px Fredoka, sans-serif; color: var(--good); }
+  .fb.no b { color: var(--bad); }
+  .der { color: #1D4ED8 !important; } .die { color: #B91C1C !important; } .das { color: #166534 !important; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .flip { min-height: 300px !important; font-size: 28px !important; }
+  .chest { display: flex; align-items: center; gap: 14px; text-align: left; }
+  .chest svg { width: 54px; height: 48px; flex: none; }
+  @keyframes up { from { translate: 0 40px; opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .kz * { animation: none !important; transition: none !important; } }
+</style>
+
+<div class="kz">
+  <div class="phone" id="p" aria-live="polite"></div>
+  <div class="side">
+    <h2>One session with Kurt</h2>
+    <p>Press Practice and play it through. Get one wrong on purpose to see what happens. Then try Flip cards, which uses your own February deck.</p>
+    <fieldset>
+      <legend>Then see what a missed day does</legend>
+      <label><input type="radio" name="d" value="ok" checked> Normal day</label>
+      <label><input type="radio" name="d" value="freeze"> Missed yesterday, had an ice cube</label>
+      <label><input type="radio" name="d" value="miss"> Missed yesterday, no ice cube</label>
+      <label><input type="radio" name="d" value="week"> Away for two weeks</label>
+    </fieldset>
+  </div>
+</div>
+
+<script>
+const eye = (x, y, r = 4) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#1b1020"/><circle cx="${x + 1.4}" cy="${y - 1.4}" r="${r / 3}" fill="#fff"/>`;
+function kurt(n, weeks = Math.floor(n / 7), sad = false) {
+  const L = 34 + 116 * Math.sqrt((n - 1) / 59), r = 200, l = r - L;
+  const leg = x => `<rect x="${x}" y="122" width="15" height="30" rx="7" fill="#6B3517"/>`;
+  let s = '';
+  for (let i = 0; i < weeks; i++) s += `<rect x="${l + 12 + i * (L - 18) / Math.max(weeks, 1)}" y="88" width="7" height="46" fill="#FFD23F"/>`;
+  const tail = sad ? `M${l - 8} 108 q-22 6 -20 30` : `M${l - 8} 104 q-24 -8 -22 -34`;
+  const mouth = sad ? `M${r + 42} 73 q9 -5 18 1` : `M${r + 40} 71 q10 6 20 -1`;
+  return `<svg viewBox="0 0 280 170" role="img" aria-label="Kurt the dachshund">
+    <ellipse cx="${(l + r) / 2 + 10}" cy="154" rx="${L / 2 + 46}" ry="6" fill="#7FBDEB"/>
+    <path d="${tail}" stroke="#8A4B26" stroke-width="9" stroke-linecap="round" fill="none"/>
+    ${leg(l - 10)}${leg(l + 8)}${leg(r - 10)}${leg(r + 8)}
+    <rect x="${l - 18}" y="88" width="${L + 44}" height="46" rx="23" fill="#8A4B26"/>
+    <rect x="${l + 4}" y="88" width="${L - 6}" height="46" fill="#E5383B"/>${s}
+    <path d="M${r + 2} 118 L${r + 6} 66 L${r + 36} 66 L${r + 26} 118Z" fill="#8A4B26"/>
+    <circle cx="${r + 20}" cy="60" r="23" fill="#8A4B26"/><rect x="${r + 18}" y="54" width="50" height="22" rx="11" fill="#A8622F"/>
+    <circle cx="${r + 66}" cy="58" r="6.5" fill="#1b1020"/><path d="${mouth}" stroke="#1b1020" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M${r + 8} 42 q-26 8 -18 46 q16 8 24 -10z" fill="#5A2A10"/>${eye(r + 30, 52)}</svg>`;
+}
+const flake = (x, y, z, c = '#fff') => `<g transform="translate(${x} ${y}) scale(${z})" stroke="${c}" stroke-width="2.4" stroke-linecap="round" fill="none">${[0, 60, 120].map(a => `<path transform="rotate(${a})" d="M0 -11V11M-4 -9L0 -5L4 -9M-4 9L0 5L4 9"/>`).join('')}</g>`;
+const ICE = `<rect x="66" y="26" width="212" height="128" rx="16" fill="#8FD3FF" fill-opacity=".42" stroke="#fff" stroke-width="4"/>
+  <path d="M84 60L112 38M84 82L138 38M244 142L264 124" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".85"/>
+  <path d="M66 40q0 -20 20 -18q14 -12 32 -2q20 -10 38 0q20 -9 40 0q20 -10 38 1q24 -6 44 6v10l-8 -4l-6 16l-6 -16h-30l-5 12l-5 -12h-58l-6 20l-6 -20h-36l-5 11l-5 -11h-20z" fill="#fff"/>
+  <path d="M40 160q20 -16 46 -8q40 -10 80 0q50 -10 84 0q20 -4 28 8z" fill="#fff"/>
+  ${flake(34, 74, .9, '#4FA8E0')}${flake(48, 124, .6, '#4FA8E0')}${flake(22, 112, .5, '#4FA8E0')}`;
+const CUBE = `<svg viewBox="0 0 54 48" aria-hidden="true"><rect x="6" y="3" width="42" height="42" rx="9" fill="#7CC8F5" stroke="#2F86BF" stroke-width="2.5"/><path d="M12 14L18 9" stroke="#fff" stroke-width="3" stroke-linecap="round"/>${flake(27, 25, 1.1)}</svg>`;
+const p = document.getElementById('p'), $ = q => p.querySelector(q);
+const DAYS = {
+  ok: [13, false, "I'm 13 days long. Four minutes and I earn my second stripe."],
+  freeze: [13, false, "Brrr! Your ice cube kept me at 13 days. Practice to thaw me out.", true],
+  miss: [6, true, 'You missed yesterday and I lost a stripe. We can knit it back.'],
+  week: [6, true, "There you are! I only lost one stripe. I've picked the 20 most useful cards for today."],
+};
+let days = 13, grown = false, frozen = false;
+function home(k = 'ok') {
+  const [n, sad, msg, ice] = DAYS[k]; frozen = !!ice; days = n; grown = k === 'ok' && n > 13;
+  p.innerHTML = `<div class="note"><b>Kurt</b>${msg}</div>
+    <div class="scene ${ice ? 'frost' : ''}">${ice ? kurt(n).replace('Kurt the dachshund', 'Kurt frozen in a block of ice').replace('</svg>', ICE + '</svg>') : kurt(n, undefined, sad)}<strong>${n}</strong>days long</div>
+    <div class="stack end"><button class="main" id="go">Practice, 4 min</button><button id="fl">Flip cards</button></div>`;
+  $('#go').onclick = practice; $('#fl').onclick = flip;
+}
+const EX = [
+  { h: 'Which article?', big: 'Hund', sub: 'dog', opts: ['der', 'die', 'das'], a: 'der', why: 'Der Hund is masculine.', gender: 1 },
+  { h: 'What do you hear?', say: 'Katze', opts: ['cat', 'dog', 'book', 'woman'], a: 'cat', why: 'Die Katze means the cat.' },
+  { h: 'Type the plural', big: 'ein Hund,<br>zwei …', type: 1, a: 'Hunde', why: 'Der Hund, die Hunde.' },
+  { h: 'Fill the gap', big: 'Ich sehe ___ Hund.', sub: 'I see the dog.', opts: ['der', 'den', 'dem'], a: 'den', why: 'The dog is being seen, so it is accusative: der becomes den.', ai: 1 },
+];
+function speak(w) {
+  try { const u = new SpeechSynthesisUtterance(w); u.lang = 'de-DE'; u.voice = speechSynthesis.getVoices().find(v => v.lang.startsWith('de')) || null; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+}
+function practice() {
+  const queue = [...EX]; let done = 0, missed = 0;
+  const next = () => {
+    if (!queue.length) return finish(missed);
+    const e = queue[0];
+    p.innerHTML = `<div class="top"><button id="x" aria-label="Close session">✕</button><div class="bar"><i style="transform:scaleX(${done / EX.length})"></i></div></div>
+      <h3>${e.h}</h3>
+      ${e.say ? `<button class="main" id="say">Play the word</button><p id="alt">No sound? The word is <b>${e.say}</b>.</p>` : `<div class="big">${e.big}${e.sub ? `<small>${e.sub}</small>` : ''}</div>`}
+      <div class="stack" id="ans">${e.type ? `<input id="in" aria-label="Plural of Hund" autocomplete="off" autocapitalize="off"><button class="main" id="ck">Check</button>` : e.opts.map(o => `<button class="${e.gender ? o : ''}" data-o="${o}">${o}</button>`).join('')}</div>`;
+    $('#x').onclick = () => home();
+    if (e.say) { $('#say').onclick = () => speak(e.say); speak(e.say); }
+    if (e.type) { const go = () => $('#in').value.trim() && check($('#in').value.trim()); $('#ck').onclick = go; $('#in').onkeydown = v => v.key === 'Enter' && go(); $('#in').focus(); }
+    p.querySelectorAll('[data-o]').forEach(b => b.onclick = () => check(b.dataset.o));
+  };
+  const check = v => {
+    const e = queue.shift(), ok = v === e.a;
+    if (ok) done++; else { missed++; queue.push(e); }
+    $('#ans').remove(); $('#alt')?.remove();
+    $('.bar i').style.transform = `scaleX(${done / EX.length})`;
+    p.insertAdjacentHTML('beforeend', `<div class="fb ${ok ? '' : 'no'}"><b>${ok ? 'Richtig!' : `Not quite. It's "${e.a}".`}</b><span>${e.why}${ok ? '' : " You'll see it again in a moment."}</span>
+      <button class="main" id="n">Continue</button>${e.ai ? '<button class="quiet" id="bad">This sentence is wrong</button>' : ''}</div>`);
+    $('#n').onclick = next; $('#n').focus();
+    if (e.ai) $('#bad').onclick = b => { b.target.textContent = "Removed. You won't see it again."; b.target.disabled = true; };
+  };
+  next();
+}
+function finish(missed) {
+  const from = days, to = grown ? from : from + 1, bonus = grown; grown = true;
+  p.innerHTML = `<h3>${bonus ? 'Bonus session done. Kurt is impressed.' : frozen ? 'Kurt thawed, and earned a stripe!' : to % 7 ? 'Kurt grew!' : 'Kurt grew, and earned a stripe!'}</h3><div class="scene"><div id="k">${kurt(from)}</div><strong>${to}</strong>days long</div>
+    ${bonus ? '' : `<button class="chest" id="ch"><svg viewBox="0 0 54 48" aria-hidden="true"><rect x="3" y="18" width="48" height="27" rx="5" fill="#B45309"/><path d="M3 20a24 17 0 0 1 48 0z" fill="#D97706"/><rect x="22" y="15" width="10" height="13" rx="3" fill="#FDE68A"/></svg><span id="ct">Open your chest</span></button>`}
+    <p>4 answered${missed ? `, ${missed} to see again tomorrow` : ', none missed'}. Done until tomorrow.</p>
+    <div class="stack end"><button class="main" id="d">Done for today</button><button id="m">One more session</button></div>`;
+  days = to; DAYS.ok = [to, false, `I'm ${to} days long. See you tomorrow!`];
+  if (!bonus) $('#ch').onclick = () => { $('#ch svg').outerHTML = CUBE; $('#ct').textContent = 'An ice cube! It covers one missed day.'; };
+  $('#d').onclick = () => home(); $('#m').onclick = practice;
+  if (bonus || matchMedia('(prefers-reduced-motion: reduce)').matches) { $('#k').innerHTML = kurt(to); return; }
+  const t0 = performance.now(), el = $('#k');
+  (function f(t) {
+    const x = Math.min(1, Math.max(0, t - t0) / 1100), k = el; if (!k.isConnected) return;
+    k.innerHTML = kurt(x < 1 ? to + Math.sin(x * Math.PI * 3) * (1 - x) * 12 : to, x > .5 ? Math.floor(to / 7) : Math.floor(from / 7));
+    if (x < 1) requestAnimationFrame(f);
+  })(t0);
+}
+const CARDS = [['Dative: Masculine (der)', 'dem'], ['Accusative Pronoun: We (wir)', 'uns'], ['Ich habe [ … ] Katze.', 'eine']];
+function flip(e, i = 0) {
+  if (i >= CARDS.length) return finish(0);
+  p.innerHTML = `<div class="top"><button id="x" aria-label="Close session">✕</button><div class="bar"><i style="transform:scaleX(${i / CARDS.length})"></i></div></div>
+    <button class="flip" id="c">${CARDS[i][0]}</button><p style="text-align:center" id="hint">Tap the card to flip it</p><div class="two end" id="g" hidden></div>`;
+  $('#x').onclick = () => home();
+  $('#c').onclick = () => {
+    $('#c').textContent = CARDS[i][1]; $('#hint').textContent = 'On the phone you can also swipe left or right';
+    const g = $('#g'); g.hidden = false; g.innerHTML = '<button id="f">Forgot</button><button class="main" id="y">Knew it</button>';
+    $('#f').onclick = $('#y').onclick = () => flip(e, i + 1);
+  };
+}
+document.querySelectorAll('[name=d]').forEach(r => r.onchange = () => home(r.value));
+home();
+</script>
