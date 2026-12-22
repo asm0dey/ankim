@@ -80,10 +80,13 @@ private const val STUDY_TRACKS = """
     WHERE Deck.enabled AND NOT Track.removed AND (Track.kind != 'GAP' OR Item.gap_sentence IS NOT NULL)
 """
 
-/** For [AnkimDao.freshTracks]. To be continued with AND. */
+/**
+ * For [AnkimDao.freshTracks]. To be continued with AND. Like all that asks for today, it needs the end of the day, too: the
+ * clock may have been ahead once.
+ */
 private const val FRESH_TRACKS = """
     $STUDY_TRACKS AND Track.startedAt IS NULL AND Track.queuedAt IS NOT NULL
-    AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND NOT imported)
+    AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND startedAt < :dayEnd AND NOT imported)
 """
 
 @Dao
@@ -120,9 +123,12 @@ abstract class AnkimDao {
     )
     abstract suspend fun earlyTracks(now: Long): List<StudyTrack>
 
-    /** Queued tracks that were never studied, without those of items that already began one since [dayStart]. */
+    /** Queued tracks that were never studied, without those of items that already began one on this day. */
     @Query("$FRESH_TRACKS ORDER BY Item.position, Track.id")
-    abstract suspend fun freshTracks(dayStart: Long): List<StudyTrack>
+    abstract suspend fun freshTracks(
+        dayStart: Long,
+        dayEnd: Long,
+    ): List<StudyTrack>
 
     /**
      * The first track of the next new item that looks like none of the session, whose open tracks are [left]. From another
@@ -141,6 +147,7 @@ abstract class AnkimDao {
     )
     abstract suspend fun anotherNewTrack(
         dayStart: Long,
+        dayEnd: Long,
         deckId: Long,
         sessionId: Long,
         left: List<Long>,
@@ -171,19 +178,22 @@ abstract class AnkimDao {
         """
         SELECT Item.deckId, $IS_FOLLOW_UP AS isFollowUp, max(Track.startedAt) AS at
         FROM Track JOIN Item ON Item.id = Track.itemId
-        WHERE Track.startedAt IS NOT NULL AND $IS_LEARNED GROUP BY Item.deckId, isFollowUp
+        WHERE Track.startedAt < :before AND $IS_LEARNED GROUP BY Item.deckId, isFollowUp
         """,
     )
-    abstract suspend fun lastStarts(): List<LastStart>
+    abstract suspend fun lastStarts(before: Long): List<LastStart>
 
     @Query(
         """
         SELECT coalesce(sum(NOT $IS_FOLLOW_UP), 0) AS newItems, coalesce(sum($IS_FOLLOW_UP), 0) AS followUps
         FROM Track JOIN Item ON Item.id = Track.itemId
-        WHERE Track.startedAt >= :since AND $IS_LEARNED
+        WHERE Track.startedAt >= :from AND Track.startedAt < :until AND $IS_LEARNED
         """,
     )
-    abstract suspend fun startedSince(since: Long): Started
+    abstract suspend fun startedBetween(
+        from: Long,
+        until: Long,
+    ): Started
 
     /** Whether the last two tracks that were started before then are follow-ups, the latest first. */
     @Query(
@@ -263,8 +273,11 @@ abstract class AnkimDao {
     @Update
     abstract suspend fun updateSession(session: Session)
 
-    @Query("SELECT count(*) FROM Session WHERE finishedAt >= :since")
-    abstract suspend fun sessionsFinishedSince(since: Long): Int
+    @Query("SELECT count(*) FROM Session WHERE finishedAt >= :from AND finishedAt < :until")
+    abstract suspend fun sessionsFinishedBetween(
+        from: Long,
+        until: Long,
+    ): Int
 
     @Query(
         """

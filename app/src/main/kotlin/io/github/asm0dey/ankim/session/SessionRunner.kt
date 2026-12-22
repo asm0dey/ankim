@@ -44,7 +44,7 @@ private const val STARTED_DAYS = 7
 /** By how much the due dates of known items differ, either way: a hundred of them shouldn't come back on one day. */
 private const val SPREAD = 0.2
 
-/** Without an [exercise] the session is over. Without a [total] there was nothing to study. */
+/** Without an [exercise] the session is over, or there was nothing to study. [canFinish] tells which. */
 data class SessionState(
     val exercise: Exercise?,
     val item: Item?,
@@ -53,6 +53,8 @@ data class SessionState(
     val total: Int,
     /** Whether [SessionRunner.know] is possible: none of the item's tracks was ever answered. */
     val canKnow: Boolean,
+    /** Whether the session is over and something was studied or known: it is time for [SessionRunner.finish]. */
+    val canFinish: Boolean,
 )
 
 /** [answered] and [missed] count tracks. [missed] are those that were wrong at least once. */
@@ -96,7 +98,7 @@ class SessionRunner(
                     val today = studyDay(now, clock.zone)
                     val last = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() }
                     val left = last?.let { load(it.copy(mode = mode)) }
-                    if (left != null && left.plan.total + left.plan.known > 0) {
+                    if (left != null && (left.plan.left.isNotEmpty() || left.plan.isStudied)) {
                         save(left)
                     } else {
                         val plan = Plan(plan(now, today).map { it.id }, done = 0, answers = 0, known = 0)
@@ -141,8 +143,8 @@ class SessionRunner(
             val known = current.tracks.filter { !it.removed }.map { it.after(result, now, Rating.EASY).copy(startedAt = now) }
             dao.recordAnswers(known.map { Review(0, it.id, now, Rating.EASY, durationMs = 0, current.session.id) }, known)
             val rest = plan.left.drop(1)
-            val dayStart = studyDay(clock.instant(), clock.zone).startsAt(clock.zone).toEpochMilli()
-            val another = dao.anotherNewTrack(dayStart, next.deckId, current.session.id, rest)
+            val today = studyDay(clock.instant(), clock.zone)
+            val another = dao.anotherNewTrack(today.startMs(), today.endMs(), next.deckId, current.session.id, rest)
             plan.copy(left = listOfNotNull(another) + rest, answers = plan.answers + 1, known = plan.known + 1)
         }
 
@@ -168,13 +170,13 @@ class SessionRunner(
         }
     }
 
-    /** Only for a session without open questions. Finishing it again changes nothing. */
+    /** Only with [SessionState.canFinish]. Finishing it again changes nothing. */
     suspend fun finish(): SessionEnd =
         mutex.withLock {
             db.withTransaction {
                 val session = checkNotNull(dao.lastSession()) { "There is no session" }
                 val plan = load(session).plan
-                check(plan.done + plan.known > 0) { "Nothing was studied" }
+                check(plan.isStudied) { "Nothing was studied" }
                 val now = clock.instant()
                 val today = studyDay(now, clock.zone)
                 val kurt = dao.kurt()?.toKurt() ?: Kurt()
@@ -188,19 +190,24 @@ class SessionRunner(
                     }
                 val score = dao.score(session.id)
                 val planned = (settings.dailyMinutes.first() * 60f / SESSION_SECONDS).roundToInt()
-                val finished = dao.sessionsFinishedSince(today.startsAt(clock.zone).toEpochMilli())
+                val finished = dao.sessionsFinishedBetween(today.startMs(), today.endMs())
                 SessionEnd(growth, score.answered, score.missed, (planned - finished).coerceAtLeast(0))
             }
         }
 
     private suspend fun openSession() = checkNotNull(dao.lastSession()?.takeIf { it.finishedAt == null }) { "No session is open" }
 
+    private fun LocalDate.startMs() = startsAt(clock.zone).toEpochMilli()
+
+    /** Not 24 hours after the start, because of daylight saving. */
+    private fun LocalDate.endMs() = plusDays(1).startMs()
+
     private suspend fun plan(
         now: Instant,
         today: LocalDate,
     ): List<Track> {
         val nowMs = now.toEpochMilli()
-        val dayStart = today.startsAt(clock.zone).toEpochMilli()
+        val dayStart = today.startMs()
         val target = settings.dailyMinutes.first()
         val fsrs = fsrs()
         dao.queueUnlocked(nowMs, itemId = null)
@@ -212,7 +219,7 @@ class SessionRunner(
             }
 
         val due = dao.dueTracks(nowMs).withRecall()
-        val started = dao.startedSince(dayStart)
+        val started = dao.startedBetween(dayStart, today.endMs())
         val minutesPerDay = minutesPerDay(today)
         val load =
             Load(
@@ -230,7 +237,7 @@ class SessionRunner(
         if (isPaused != wasPaused) settings.setNewItemsPaused(isPaused)
         val limit = if (isPaused) 0 else newItemLimit(load)
 
-        val fresh = if (limit > load.newToday) freshInTurns(dayStart) else emptyList()
+        val fresh = if (limit > load.newToday) freshInTurns(today) else emptyList()
         // Without the starts of today, or else it would change from session to session.
         val perNewItem = followUpsPerNewItem(fresh.count { it.isFollowUp }, limit)
         val before = startedBefore(dao.lastWereFollowUps(dayStart), perNewItem)
@@ -250,9 +257,9 @@ class SessionRunner(
         return pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs).withRecall())
     }
 
-    private suspend fun freshInTurns(dayStart: Long): List<FreshTrack> {
-        val fresh = dao.freshTracks(dayStart).filter { it.hasQuestion }
-        return inTurns(fresh.map { FreshTrack(it.track, it.deckId, it.front, it.isFollowUp) }, dao.lastStarts())
+    private suspend fun freshInTurns(today: LocalDate): List<FreshTrack> {
+        val fresh = dao.freshTracks(today.startMs(), today.endMs()).filter { it.hasQuestion }
+        return inTurns(fresh.map { FreshTrack(it.track, it.deckId, it.front, it.isFollowUp) }, dao.lastStarts(before = today.endMs()))
     }
 
     /** The average of the last days before [today], as far back as there was something to study. Null in the first days. */
@@ -261,9 +268,7 @@ class SessionRunner(
         val days = ChronoUnit.DAYS.between(studyDay(Instant.ofEpochMilli(first), clock.zone), today)
         if (days < FIRST_DAYS) return null
         val counted = days.coerceAtMost(AVERAGE_DAYS.toLong())
-        val from = today.minusDays(counted).startsAt(clock.zone).toEpochMilli()
-        val until = today.startsAt(clock.zone).toEpochMilli()
-        return dao.studiedMs(from, until, MAX_ANSWER_MS) / 60_000f / counted
+        return dao.studiedMs(today.minusDays(counted).startMs(), today.startMs(), MAX_ANSWER_MS) / 60_000f / counted
     }
 
     /** Within a transaction. [track] must have been read in it. */
@@ -314,7 +319,7 @@ class SessionRunner(
                 }
             }
         shown = current.question
-        return SessionState(exercise, item, plan.done, plan.total, current.canKnow)
+        return SessionState(exercise, item, plan.done, plan.total, current.canKnow, canFinish = plan.left.isEmpty() && plan.isStudied)
     }
 }
 
@@ -348,6 +353,7 @@ private data class Plan(
     val known: Int,
 ) {
     val total get() = done + left.size
+    val isStudied get() = done + known > 0
 
     fun toJson() =
         JSONObject()

@@ -42,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import kotlin.random.Random
 
 private const val DAY = 86_400_000L
@@ -60,6 +61,8 @@ class SessionRunnerTest {
     private suspend fun SessionRunner.right() = answer(GOOD, 12_000).also { clock.pass(Duration.ofSeconds(12)) }
 
     private suspend fun SessionRunner.wrong() = answer(AGAIN, 12_000).also { clock.pass(Duration.ofSeconds(12)) }
+
+    private suspend fun startedSince(from: Long) = dao.startedBetween(from, Long.MAX_VALUE)
 
     /** The items asked, in order. */
     private suspend fun SessionRunner.finishAll(
@@ -93,6 +96,7 @@ class SessionRunnerTest {
             val runner = study.runner()
             val first = runner.startOrResume(Mode.PRACTICE)
             first.done to first.total shouldBe (0 to 3)
+            first.canFinish.shouldBeFalse()
 
             val second = runner.wrong()
             second.trackId shouldNotBe first.trackId
@@ -107,7 +111,7 @@ class SessionRunnerTest {
             // The only one left may come right again.
             runner.wrong().trackId shouldBe first.trackId
             val end = runner.right()
-            end shouldBe SessionState(null, null, 3, 3, canKnow = false)
+            end shouldBe SessionState(null, null, 3, 3, canKnow = false, canFinish = true)
 
             dao.reviews(first.trackId).map { it.rating } shouldContainExactly listOf(AGAIN, AGAIN, GOOD)
             val track = dao.studyTracks(listOf(first.trackId)).single().track
@@ -208,6 +212,89 @@ class SessionRunnerTest {
         }
 
     @Test
+    fun `what was done while the clock was ahead uses up no other day`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 40)
+            val runner = study.runner()
+            clock.pass(Duration.ofDays(14))
+            runner.finishAll(runner.startOrResume(Mode.PRACTICE)) shouldHaveSize 9
+            runner.finish().sessionsLeftInPlan shouldBe 3
+
+            clock.pass(Duration.ofDays(-14))
+            runner.finishAll(runner.startOrResume(Mode.PRACTICE))
+            // The limit is 9. The words begun ahead have follow-ups, which take turns with the new ones.
+            dao.startedBetween(0, now + DAY) shouldBe Started(newItems = 5, followUps = 4)
+            runner.finish().sessionsLeftInPlan shouldBe 3
+
+            // But today's own do count.
+            runner.finishAll(runner.startOrResume(Mode.PRACTICE))
+            dao.startedBetween(0, now + DAY) shouldBe Started(newItems = 5, followUps = 4)
+            runner.finish().sessionsLeftInPlan shouldBe 2
+        }
+
+    @Test
+    fun `an item begun while the clock was ahead can go on today`() =
+        runBlocking<Unit> {
+            study.word(study.deck("A"), "word") { if (it.kind == TrackKind.UNDERSTAND) it.studied(days = -14, late = -20) else it }
+
+            val state = study.runner().startOrResume(Mode.PRACTICE)
+
+            dao
+                .studyTracks(listOf(state.trackId))
+                .single()
+                .track.kind shouldBe TrackKind.RECALL
+        }
+
+    @Test
+    fun `a deck studied while the clock was ahead keeps its turn`() =
+        runBlocking<Unit> {
+            val (first, second) = listOf(study.deck("A"), study.deck("B"))
+            for ((deck, days) in listOf(first to -14, second to 1)) {
+                study.word(deck, "begun$deck") { if (it.kind == TrackKind.UNDERSTAND) it.studied(days, late = -20, s90 = 2f) else it }
+                study.word(deck, "new$deck", 1)
+            }
+
+            val state = study.runner().startOrResume(Mode.PRACTICE)
+
+            state.item.shouldNotBeNull().front shouldBe "new$first"
+        }
+
+    @Test
+    fun `the study day keeps its limit in the hour that daylight saving adds`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 40)
+            clock.place = ZoneId.of("Europe/Berlin")
+            // 03:10 in winter time. The day began 24 hours and 10 minutes ago, and has 50 minutes left.
+            clock.now = Instant.parse("2026-10-25T02:10:00Z")
+            val runner = study.runner()
+            val before = runner.finishAll(runner.startOrResume(Mode.PRACTICE))
+            runner.finish().sessionsLeftInPlan shouldBe 3
+
+            (runner.finishAll(runner.startOrResume(Mode.PRACTICE)) - before.toSet()).shouldBeEmpty()
+            runner.finish().sessionsLeftInPlan shouldBe 2
+        }
+
+    @Test
+    fun `after a long break another deck still brings new items`() =
+        runBlocking<Unit> {
+            study.words(study.deck("Old"), 9)
+            val runner = study.runner()
+            runner.finishAll(runner.startOrResume(Mode.PRACTICE))
+            runner.finish()
+            clock.pass(Duration.ofDays(60))
+            runner.startOrResume(Mode.PRACTICE).total shouldBe 9
+            study.settings.newItemsPaused
+                .first()
+                .shouldBeTrue()
+
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Deck SET enabled = 0")
+            study.words(study.deck("New"), 9)
+
+            runner.startOrResume(Mode.PRACTICE).total shouldBe 1
+        }
+
+    @Test
     fun `a track taken out of use is skipped, and only then the total shrinks`() =
         runBlocking<Unit> {
             study.words(study.deck("A"), 4)
@@ -294,7 +381,8 @@ class SessionRunnerTest {
             runner.finishAll(runner.startOrResume(Mode.PRACTICE))
 
             // The app can be killed right before finishing.
-            study.runner().startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, start.total, start.total, canKnow = false)
+            study.runner().startOrResume(Mode.PRACTICE) shouldBe
+                SessionState(null, null, start.total, start.total, canKnow = false, canFinish = true)
             val end = runner.finish()
             end.growth.grew.shouldBeTrue()
             end.growth.after.length shouldBe 1
@@ -325,7 +413,7 @@ class SessionRunnerTest {
     fun `an empty session can't be finished, and makes way for the first deck`() =
         runBlocking<Unit> {
             val runner = study.runner()
-            runner.startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, 0, 0, canKnow = false)
+            runner.startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, 0, 0, canKnow = false, canFinish = false)
             shouldThrow<IllegalStateException> { runner.finish() }
             dao.kurt().shouldBeNull()
 
@@ -382,7 +470,7 @@ class SessionRunnerTest {
             val asked = runner.finishAll(runner.startOrResume(Mode.PRACTICE))
 
             asked.map { it.id } shouldContainExactlyInAnyOrder words.map { it.id }
-            dao.startedSince(0) shouldBe Started(newItems = 0, followUps = 10)
+            startedSince(0) shouldBe Started(newItems = 0, followUps = 10)
             words.forEach { word -> dao.tracks(word.id).count { it.startedAt != null } shouldBe 2 }
             runner.finish()
 
@@ -403,16 +491,16 @@ class SessionRunnerTest {
             val first = runner.finishAll(runner.startOrResume(Mode.PRACTICE))
 
             first.map { it.id } shouldContainExactlyInAnyOrder (words.take(5) + gaps.take(4)).map { it.id }
-            dao.startedSince(0) shouldBe Started(newItems = 9, followUps = 0)
+            startedSince(0) shouldBe Started(newItems = 9, followUps = 0)
 
             // Hardly anything was studied since, so the limit is 1.
             val new =
                 List(4) { day ->
                     clock.now = Instant.parse("2026-03-20T18:00:00Z") + Duration.ofDays(day.toLong())
-                    val before = dao.startedSince(0).newItems
-                    runner.finishAll(runner.startOrResume(Mode.PRACTICE)).also { dao.startedSince(0).newItems shouldBeLessThan before + 3 }
+                    val before = startedSince(0).newItems
+                    runner.finishAll(runner.startOrResume(Mode.PRACTICE)).also { startedSince(0).newItems shouldBeLessThan before + 3 }
                     runner.finish()
-                    dao.lastStarts().maxBy { it.at }.deckId
+                    dao.lastStarts(Long.MAX_VALUE).maxBy { it.at }.deckId
                 }
             new.toSet() shouldBe setOf(big, small)
         }
@@ -453,9 +541,9 @@ class SessionRunnerTest {
                             val start = now
                             runner.finishAll(runner.startOrResume(Mode.PRACTICE))
                             runner.finish()
-                            dao.startedSince(start).run { newItems + followUps }
+                            startedSince(start).run { newItems + followUps }
                         }
-                    (sessions to dao.startedSince(dayStart)).also { clock.now = Instant.ofEpochMilli(dayStart + DAY) }
+                    (sessions to startedSince(dayStart)).also { clock.now = Instant.ofEpochMilli(dayStart + DAY) }
                 }
 
             // So many follow-ups wait that two of them come after each new item, also from one day to the next.
@@ -486,11 +574,11 @@ class SessionRunnerTest {
                     clock.now = Instant.ofEpochMilli(dayStart + DAY)
                     val lastNewItem =
                         dao
-                            .lastStarts()
+                            .lastStarts(Long.MAX_VALUE)
                             .filter { !it.isFollowUp }
                             .maxByOrNull { it.at }
                             ?.deckId
-                    dao.startedSince(dayStart) to lastNewItem
+                    startedSince(dayStart) to lastNewItem
                 }
 
             days.map { it.first } shouldBe List(8) { if (it % 3 == 0) Started(1, 0) else Started(0, 1) }
@@ -584,7 +672,7 @@ class SessionRunnerTest {
             state.total shouldBe 20
             study.settings.newItemsPaused.first() shouldBe true
             runner.finishAll(state)
-            dao.startedSince(now - DAY) shouldBe Started(0, 0)
+            startedSince(now - DAY) shouldBe Started(0, 0)
         }
 
     @Test
@@ -603,7 +691,7 @@ class SessionRunnerTest {
                 val dayStart = now
                 runner.finishAll(runner.startOrResume(Mode.PRACTICE)) { if (random.nextInt(10) == 0) AGAIN else GOOD }
                 runner.finish()
-                new += dao.startedSince(dayStart).run { newItems + followUps }
+                new += startedSince(dayStart).run { newItems + followUps }
                 clock.now = Instant.ofEpochMilli(dayStart + DAY)
             }
 
@@ -659,13 +747,13 @@ class SessionRunnerTest {
             runner.startOrResume(Mode.PRACTICE)
             repeat(25) { runner.know().total shouldBe 9 }
 
-            dao.startedSince(0) shouldBe Started(0, 0)
-            dao.lastStarts().shouldBeEmpty()
+            startedSince(0) shouldBe Started(0, 0)
+            dao.lastStarts(Long.MAX_VALUE).shouldBeEmpty()
             dao.lastDurations(200).shouldBeEmpty()
 
             runner.finishAll(runner.switchMode(Mode.PRACTICE)) shouldHaveSize 9
             runner.finish().run { answered to missed } shouldBe (9 to 0)
-            dao.startedSince(0) shouldBe Started(9, 0)
+            startedSince(0) shouldBe Started(9, 0)
             dao.lastDurations(200) shouldHaveSize 9
         }
 
@@ -712,14 +800,19 @@ class SessionRunnerTest {
             study.words(study.deck("A"), 2)
             val runner = study.runner()
             runner.startOrResume(Mode.PRACTICE).total shouldBe 2
-            runner.know().run { done to total } shouldBe (0 to 1)
+            runner.know().run { Triple(done, total, canFinish) } shouldBe Triple(0, 1, false)
             val end = runner.know()
-            end shouldBe SessionState(null, null, 0, 0, canKnow = false)
+            end shouldBe SessionState(null, null, 0, 0, canKnow = false, canFinish = true)
 
             // Also after a restart.
             val again = study.runner()
             again.startOrResume(Mode.PRACTICE) shouldBe end
+            val session = dao.lastSession().shouldNotBeNull()
             again.finish().run { Triple(growth.grew, answered, missed) } shouldBe Triple(true, 0, 0)
+
+            // The next one is new, and empty.
+            again.startOrResume(Mode.PRACTICE) shouldBe end.copy(canFinish = false)
+            dao.lastSession().shouldNotBeNull().id shouldNotBe session.id
         }
 
     @Test
@@ -802,7 +895,7 @@ class SessionRunnerTest {
             track.dueAt.shouldNotBeNull() shouldBeLessThan now + 40 * DAY
             dao.reviews(track.id).map { it.rating } shouldBe listOf(EASY, AGAIN, GOOD)
             // It was started when it was marked as known, not now.
-            dao.startedSince(now - DAY) shouldBe Started(0, 0)
+            startedSince(now - DAY) shouldBe Started(0, 0)
         }
 
     @Test
@@ -860,7 +953,7 @@ class SessionRunnerTest {
             val runner = study.runner()
             runner.finishAll(runner.startOrResume(Mode.FLIP))
             // 75 answers a day without 600 / 9 for those that come back every 9 days, and 4 for each new track.
-            dao.startedSince(0) shouldBe Started(0, 2)
+            startedSince(0) shouldBe Started(0, 2)
         }
 
     /** 400 words that come back every 9 days, and 100 answers today, this many to a visit. */
@@ -876,7 +969,7 @@ class SessionRunnerTest {
         dao.recordAnswers(answers, emptyList())
         val runner = study.runner()
         runner.finishAll(runner.startOrResume(Mode.FLIP))
-        return dao.startedSince(0)
+        return startedSince(0)
     }
 
     // The words take 400 / 9 of 75 answers a day.
@@ -903,7 +996,7 @@ class SessionRunnerTest {
                         runner.finish()
                     }
                     clock.now = Instant.ofEpochMilli(dayStart + DAY)
-                    dao.startedSince(dayStart).run { newItems + followUps }
+                    startedSince(dayStart).run { newItems + followUps }
                 }
             started.take(7) shouldBe List(7) { 9 }
             started[7] shouldBe 11

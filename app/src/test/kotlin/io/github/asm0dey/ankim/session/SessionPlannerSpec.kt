@@ -196,6 +196,12 @@ class SessionPlannerSpec :
             pauseNewItems(true, load(dueCount = 74)) shouldBe false
         }
 
+        test("new items never pause when nothing is due, also after weeks without studying") {
+            pauseNewItems(true, load(minutesPerDay = 0f, dueCount = 0)) shouldBe false
+            pauseNewItems(false, load(minutesPerDay = 0f, dueCount = 0)) shouldBe false
+            pauseNewItems(false, load(minutesPerDay = 0f, dueCount = 1)) shouldBe true
+        }
+
         context("picking tracks") {
             test("takes the best known due tracks first") {
                 val due = listOf(due(1, 0.2f), due(2, 0.8f), due(3, 0.5f))

@@ -26,10 +26,11 @@ import java.time.ZoneOffset
 
 class TestClock(
     var now: Instant = Instant.parse("2026-03-02T18:00:00Z"),
+    var place: ZoneId = ZoneOffset.UTC,
 ) : Clock() {
     override fun instant() = now
 
-    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun getZone() = place
 
     override fun withZone(zone: ZoneId) = error("Not needed")
 

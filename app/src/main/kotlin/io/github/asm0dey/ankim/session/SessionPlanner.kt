@@ -123,7 +123,10 @@ fun pauseNewItems(
     val answersPerDay = load.minutesPerDay * 60 / load.secondsPerAnswer
     return when {
         load.dueCount > 2 * answersPerDay -> true
-        load.dueCount < answersPerDay -> false
+
+        // Nothing is less than a day's worth, even for someone who hasn't studied for weeks.
+        load.dueCount == 0 || load.dueCount < answersPerDay -> false
+
         else -> paused
     }
 }
