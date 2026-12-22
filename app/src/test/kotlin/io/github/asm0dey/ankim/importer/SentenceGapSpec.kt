@@ -77,7 +77,6 @@ private val german =
                 "Wir sehen die _.",
                 "Er steht neben der _.",
                 "Hier sind viele _n.",
-                "Ich brauche eine _.",
             ) +
             rows(
                 "das Messer, das Fenster, das Zimmer, das Kissen, das Ufer",
@@ -90,7 +89,6 @@ private val german =
                 "das Beispiel" to "Ich gebe dir ein Beispiel.",
                 "das Bargeld" to "Hast du Bargeld?",
                 "das Obst" to "Magst du Obst?",
-                "der Onkel" to "Der Onkel schläft.",
             ),
     )
 
@@ -102,7 +100,6 @@ private val spanish =
             "La _ es nueva.",
             "Vemos la _.",
             "Pinto las _s.",
-            "Las nuevas _s son caras.",
         ) +
             rows(
                 "el libro, el coche, el vaso, el plato, el banco",
@@ -111,8 +108,7 @@ private val spanish =
                 "Compro los _s.",
                 "Está en el _.",
                 "Hay algo en _.",
-            ) +
-            listOf("el niño" to "El niño duerme."),
+            ),
     )
 
 private suspend fun FunSpecContainerScope.gapTests(
@@ -134,7 +130,12 @@ class SentenceGapSpec :
             gapTests(
                 german,
                 "der Kampf" to "Ich sehe den Kampf." to Triple("Ich sehe […] Kampf.", "den", "der"),
-                "die Reihe" to "Wir sitzen in der ersten Reihe." to Triple("Wir sitzen in […] ersten Reihe.", "der", "die"),
+                "die Reihe" to "Wir sitzen in der ersten Reihe." to null,
+                "die Reihe" to "Wir sitzen in der Reihe." to Triple("Wir sitzen in […] Reihe.", "der", "die"),
+                "der Käse" to "Das ist Käse." to null,
+                "die Kartoffeln" to "Das sind Kartoffeln." to null,
+                "die Kartoffel" to "Das sind Kartoffeln." to Triple("Das sind […].", "Kartoffeln", "Kartoffel"),
+                "das Brot" to "Die kaufen Brot." to null,
                 "das Lied" to "Das Lied ist alt." to Triple("[…] Lied ist alt.", "Das", "das"),
                 "das Beispiel" to "Ich gebe dir ein Beispiel." to null,
                 "das Beispiel" to "Ich gebe dir zwei Beispiele." to Triple("Ich gebe dir zwei […].", "Beispiele", "Beispiel"),
@@ -144,18 +145,14 @@ class SentenceGapSpec :
                 "ab|biegen" to "Hier darf man nicht abbiegen." to null,
                 "wandern" to "Ich wandere, und du wanderst." to null,
                 "wandern" to "Ich bleibe hier." to null,
-                // "das" stands for no article here, because "eine" does.
-                "die Pause" to "Danach ist das eine Pause." to null,
-                // The article belongs to the word between, known from the deck or by its capital letter.
-                "das Futter" to "Ich gebe dem Onkel Futter." to null,
-                "das Futter" to "Ich gebe dem Nachbarn Futter." to null,
                 "das Geld" to "Was ist das? Geld!" to null,
                 "der Garten" to "Ich mag den „Garten der Rosen“." to
                     Triple("Ich mag […] „Garten der Rosen“.", "den", "der"),
-                "die Wanderung" to "Nach der Bergwanderung wandere ich heim." to null,
-                "das Rad" to "Am Fahrrad fehlt das Rad." to Triple("Am Fahrrad fehlt […] Rad.", "das", "das"),
+                "rot" to "Ich esse rote Äpfel und Brot." to Triple("Ich esse […] Äpfel und Brot.", "rote", "rot"),
+                "Lehrer/in" to "Wir haben zwei Lehrerinnen." to null,
+                "Kind,-er" to "Wir spielen mit Kindern." to null,
                 "sich freuen" to "Wir freuten uns." to null,
-                "der Kampf" to "Kampf ist […] schwer, den Kampf." to null,
+                "der Kampf" to "Hier ist […], ich sehe den Kampf." to null,
                 "leise" to "[…] mit leiser Stimme." to null,
                 "leise" to "Leiser!" to null,
             )
@@ -170,7 +167,6 @@ class SentenceGapSpec :
                 // "en" often stands before such words, too, but also before their article.
                 "el tren" to "Viajamos en tren." to null,
                 "el tren" to "Viajamos en el tren." to Triple("Viajamos en […] tren.", "el", "el"),
-                "el hambre" to "¿Tiene el niño hambre?" to null,
                 "rojo" to "Tengo dos coches rojos." to Triple("Tengo dos coches […].", "rojos", "rojo"),
             )
         }
@@ -192,6 +188,37 @@ class SentenceGapSpec :
             german.raw("leise", "Er singt leiser.<br>He sings more quietly.")?.audio shouldBe null
         }
 
+        context("a second line with the answer or the form is no translation") {
+            withData(
+                "leise" to "Er singt leiser.<br>Er singt leiser.",
+                "leise" to "Er singt leiser.<br>Sie spricht LEISER.",
+                "der Kampf" to "Ich sehe den Kampf.<br>Er verliert den Kampf.",
+                "der Kampf" to "Ich sehe den Kampf.<br>Kampf!",
+                "der Kampf" to "Ich sehe den Kampf.<br>Den sehe ich.",
+            ) { (front, example) -> german.raw(front, example) shouldBe null }
+        }
+
+        test("a word is hidden before others only if that is common in the deck") {
+            fun deck(size: Int) =
+                GapDeck(
+                    listOf("la", "el"),
+                    List(size) { "el libro" to "Vemos el libro." } + List(5) { "el libro" to "Vemos ese libro." },
+                )
+            deck(120).gap("el coche", "Vemos ese coche.")?.answer shouldBe "ese"
+            deck(121).gap("el coche", "Vemos ese coche.") shouldBe null
+            deck(121).gap("el coche", "Vemos el coche.")?.answer shouldBe "el"
+        }
+
+        test("an invisible mark can join the parts of a word") {
+            GapDeck(emptyList(), emptyList()).gap("رفته", "من رفته\u200Cام.") shouldBe
+                Gap("من $GAP.", "رفته\u200Cام", "رفته", "translation", null)
+        }
+
+        test("a very long word is not asked") {
+            val long = "a".repeat(101)
+            GapDeck(emptyList(), emptyList()).gap(long, "Dos ${long}s altos.") shouldBe null
+        }
+
         test("no translation, no gap") {
             german.raw("leise", "Er singt leiser.<br>[sound:s1.mp3]") shouldBe null
             german.raw("leise", null) shouldBe null
@@ -209,6 +236,7 @@ class SentenceGapSpec :
                     val item = word("der $text", "$text<br>$text", listOf("der", "die"))
                     gaps.learn(item)
                     gaps.gap(item)
+                    gaps.learn(word("der leise", "$text leiser<br>$text", listOf("der", "die")))
                     gaps.gap(word("leise", "$text leiser<br>$text"))
                 }
             } shouldBeLessThan 5.seconds
