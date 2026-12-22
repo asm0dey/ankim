@@ -47,10 +47,25 @@ class NounDictionarySpec :
                 find("Band", N) shouldBe Noun("Band", N, listOf("Bänder"))
                 find("Band", M) shouldBe Noun("Band", M, listOf("Bände"))
             }
-            test("a word nobody knows, a plural-only word and a hidden second gender are absent") {
+            test("a word nobody knows and a plural-only word are absent") {
                 find("Xyzzy") shouldBe null
                 find("Leute") shouldBe null
+            }
+            test("nouns with two declensions have their main plural") {
+                find("Bauer", M)?.plurals?.first() shouldBe "Bauern"
+                find("Herr") shouldBe Noun("Herr", M, listOf("Herren"))
+                find("Nachbar") shouldBe Noun("Nachbar", M, listOf("Nachbarn"))
+                find("Autor") shouldBe Noun("Autor", M, listOf("Autoren"))
+            }
+            test("a gender the source gives unclearly makes the word need its article") {
+                find("Cola") shouldBe null
+                find("Cola", F)?.plurals?.first() shouldBe "Colas"
+                find("Alter") shouldBe null
+                find("Alter", N) shouldBe Noun("Alter", N, listOf("Alter"))
+                find("Bund") shouldBe null
+                find("Bund", M) shouldBe Noun("Bund", M, listOf("Bünde"))
                 find("Gepard") shouldBe null
+                find("Gepard", M) shouldBe Noun("Gepard", M, listOf("Geparde", "Geparden"))
             }
             test("case matters") {
                 find("hund") shouldBe null

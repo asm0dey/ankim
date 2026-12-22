@@ -5,7 +5,8 @@
 
 INPUT is https://kaikki.org/dictionary/German/kaikki.org-dictionary-German.jsonl (1 GB, read as a stream).
 Each output row is word<TAB>genders<TAB>plurals, in source order: "Hund	m	Hunde", "Meter	m:n	Meter".
-One word can have several rows, one per dictionary entry. What was left out, and why, goes to stderr.
+One word can have several rows, one per dictionary entry. Rows for genders that the source gives only unclearly
+come last and have no plurals. Counts of what was left out or added go to stderr.
 """
 
 import gzip
@@ -23,11 +24,17 @@ MINOR = re.compile(
     r"\[(?!.*(Germany|\bnot\b)).*"
     r"\b(rare|dated|archaic|obsolete|uncommon|less common|regional|dialect|Austria|Switzerland)"
 )
-SENSE_GENDERS = {"masculine": "m", "feminine": "f", "neuter": "n", "plural-only": "p"}
+SENSE_GENDERS = {"masculine": "m", "feminine": "f", "neuter": "n"}
 
 
 def genders(arg):
     """Reads argument 1 of {{de-noun}}: "m", "m:n", "" when only minor genders are left, None when unreadable."""
+    if re.fullmatch(r"\(\(<[^<>]*>(,<[^<>]*>)+\)\)", arg):
+        # Several declensions, such as Autor's ((<m,s,en>,<m.weak.[rare, proscribed]>)): readable if they agree.
+        # A note on a whole declension comes last, after a dot.
+        declensions = [re.fullmatch(r"(.*?)(\.\[[^\]]*\])?", d).groups("") for d in re.findall(r"<([^<>]*)>", arg)]
+        found = {genders(declension) for declension, note in declensions if not MINOR.search(note)} - {""}
+        return found.pop() if len(found) == 1 else None if found else ""
     kept = []
     for alternative in arg.split(",")[0].split(":"):
         if MINOR.search(alternative):
@@ -39,7 +46,7 @@ def genders(arg):
     return ":".join(kept)
 
 
-def rows(lines, dropped):
+def rows(lines, notes):
     found = []
     readable = defaultdict(set)
     skipped = defaultdict(set)
@@ -51,11 +58,11 @@ def rows(lines, dropped):
                 continue
             kept = genders(head["args"].get("1", ""))
             if kept is None:
-                dropped["entry skipped: gender not plain m, f or n"] += 1
+                notes["entry skipped: gender not plain m, f or n"] += 1
                 tags = {tag for sense in entry["senses"] for tag in sense.get("tags", [])}
-                skipped[word] |= {g for tag, g in SENSE_GENDERS.items() if tag in tags} or {"unknown"}
+                skipped[word] |= {g for tag, g in SENSE_GENDERS.items() if tag in tags}
             elif not kept:
-                dropped["entry skipped: only rare, dated or regional genders"] += 1
+                notes["entry skipped: only rare, dated or regional genders"] += 1
             else:
                 plurals = [
                     form["form"]
@@ -65,27 +72,32 @@ def rows(lines, dropped):
                 readable[word].update(kept.split(":"))
                 found.append((word, kept, ",".join(dict.fromkeys(plurals))))
 
-    # A skipped entry of another gender would make the word look unambiguous when it isn't: der Gepard, the
-    # animal, can't be read, and the entry that can is feminine. No answer is better than a wrong one.
-    hidden = {word for word in readable if not skipped[word] <= readable[word]}
-    result = [row for row in found if row[0] not in hidden]
-    dropped["row dropped: a skipped entry of the word has another gender"] = len(found) - len(result)
-    return result
+    # Without these rows a word would look unambiguous when it isn't: die Cola is readable, das Cola is not.
+    # They have no plurals, because the source doesn't say clearly which gender a plural belongs to.
+    unclear = [
+        (word, gender, "")
+        for word, shown in skipped.items()
+        if word in readable
+        for gender in "mfn"
+        if gender in shown - readable[word]
+    ]
+    notes["row added without plurals: another gender in a skipped entry"] = len(unclear)
+    return found + unclear
 
 
 def main():
     source = sys.argv[1]
     output = Path(sys.argv[2]) if len(sys.argv) > 2 else ASSET
-    dropped = Counter()
+    notes = Counter()
     with sys.stdin.buffer if source == "-" else open(source, "rb") as lines:
-        result = rows(lines, dropped)
+        result = rows(lines, notes)
     if not result:
         sys.exit("no nouns in the input, nothing written")
     text = "".join("\t".join(row) + "\n" for row in result)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(gzip.compress(text.encode(), mtime=0))
     print(f"{len(result)} rows, {len({row[0] for row in result})} words, {output.stat().st_size} bytes", file=sys.stderr)
-    for reason, count in dropped.items():
+    for reason, count in notes.items():
         print(f"{count} {reason}", file=sys.stderr)
 
 

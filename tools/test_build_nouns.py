@@ -44,7 +44,14 @@ def rows(*entries):
         ("n[Germany, Switzerland]:m[Austria],es:s", None),
         ("p", None),
         ("+", None),
-        ("((<m.weak>,<m,s,en>))", None),
+        # Two declensions, from Herr, Autor, Bauer, Nachbar and Store.
+        ("((<m,,en.weak_n>,<m,,n.weak.[archaic]>))", "m"),
+        ("((<m,s,en>,<m.weak.[rare, proscribed]>))", "m"),
+        ("((<m.weak.[*standard]>,<m,s,n.[informal]>))", "m"),
+        ("((<m.weak_n>,<m,s[more informal],n>))", "m"),
+        ("((<m,,s>,<f>))", None),
+        ("((<m>,<f.[rare]>))", "m"),
+        ("((<m.[rare]>,<f.[rare]>))", ""),
         ("rote<+> Karte<f>", None),
         ("", None),
     ],
@@ -98,25 +105,51 @@ def test_each_head_of_an_entry_keeps_its_own_plurals():
     assert rows(pier) == [("Pier", "m", "Piere,Piers"), ("Pier", "f", "Piers,Pieren")]
 
 
+def test_two_declensions_of_one_gender_are_read():
+    assert rows(
+        entry("Bauer", "((<m.weak.[*standard]>,<m,s,n.[informal]>))", plurals=["Bauern"], senses="m"),
+        entry("Bauer", "n:m", plurals=["Bauer"], senses="nm"),
+        entry("Bauer", "m", plurals=["Bauer"], senses="m"),
+    ) == [("Bauer", "m", "Bauern"), ("Bauer", "n:m", "Bauer"), ("Bauer", "m", "Bauer")]
+    herr = entry(
+        "Herr",
+        "((<m,,en.weak_n>,<m,,n.weak.[archaic]>))",
+        plurals=["Herren"],
+        forms=[{"form": "Herrn", "tags": ["archaic", "plural"]}],
+        senses="m",
+    )
+    assert rows(herr) == [("Herr", "m", "Herren")]
+
+
 def test_unreadable_entries_are_skipped():
-    assert rows(entry("Leute", "p", senses="p"), entry("Bär", "((<m.weak>,<m,s,en>))", senses="m")) == []
+    assert rows(entry("Leute", "p", senses="p"), entry("Abgeordneter", "+", senses="m")) == []
 
 
-def test_a_skipped_entry_of_another_gender_takes_the_whole_word_away():
-    # der Gepard is the cheetah; the only entry that can be read is die Gepard, a submarine.
-    cheetah = entry("Gepard", "((<m>,<m.weak>))", senses="m")
-    assert rows(cheetah, entry("Gepard", "f", senses="f")) == []
-    assert rows(entry("Shorts", "f,-", senses="f"), entry("Shorts", "p", senses="p")) == []
-    assert rows(entry("X", "f", senses="f"), entry("X", "+")) == []
+def test_another_gender_in_a_skipped_entry_gets_a_row_without_plurals():
+    assert rows(
+        entry("Alter", "n", plurals=["Alter"], senses="n"),
+        entry("Alter", "+", plurals=["Alte"], senses="m"),
+    ) == [("Alter", "n", "Alter"), ("Alter", "m", "")]
 
 
-def test_a_skipped_entry_of_the_same_gender_does_not():
+def test_another_gender_in_a_skipped_head_gets_a_row_without_plurals():
+    cola = entry(
+        "Cola",
+        "f,s[referring to different kinds or brands]:-[referring to quantities]",
+        "n[alternatively in southern Germany, Austria and Switzerland],-:s,s",
+        forms=[{"form": "Colas", "tags": ["plural"], "head_nr": n} for n in (1, 2)],
+        senses="fn",
+    )
+    assert rows(cola) == [("Cola", "f", "Colas"), ("Cola", "n", "")]
+
+
+def test_a_skipped_entry_of_the_same_gender_adds_nothing():
     assert rows(entry("Taube", "f", plurals=["Tauben"], senses="f"), entry("Taube", "+", senses="f")) == [
         ("Taube", "f", "Tauben")
     ]
 
 
-def test_a_dropped_rare_gender_does_not():
+def test_a_dropped_rare_gender_adds_nothing():
     assert rows(entry("Butter", "f.sg", "m[dialectal].sg", senses="fm")) == [("Butter", "f", "")]
 
 

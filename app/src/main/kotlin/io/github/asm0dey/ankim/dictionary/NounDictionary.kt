@@ -4,7 +4,10 @@ import io.github.asm0dey.ankim.data.Gender
 import java.io.InputStream
 import java.text.Normalizer
 
-/** The first of [plurals] is the main one. Empty means the dictionary gives none. */
+/**
+ * @property plurals the main one first. Empty means that the dictionary gives none, not that the noun has no
+ * plural: *Herz* is an example.
+ */
 data class Noun(
     val word: String,
     val gender: Gender,
