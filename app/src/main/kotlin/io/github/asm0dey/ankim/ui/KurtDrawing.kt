@@ -158,22 +158,22 @@ fun KurtScene(
                 if (frozen) drawIce(left)
             }
         }
-        // The description above says the same in one sentence.
-        Column(Modifier.semantics { hideFromAccessibility() }, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "${kurt.length}",
-                color = colors.onSky,
-                style = MaterialTheme.typography.displayLarge,
-                autoSize = TextAutoSize.StepBased(maxFontSize = 56.sp),
-                maxLines = 1,
-            )
-            Text(
-                pluralStringResource(R.plurals.days_long, kurt.length),
-                color = colors.onSky,
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-            )
-        }
+        // The description above says the same in one sentence. Hiding a parent would not hide its texts.
+        Text(
+            "${kurt.length}",
+            Modifier.semantics { hideFromAccessibility() },
+            color = colors.onSky,
+            style = MaterialTheme.typography.displayLarge,
+            autoSize = TextAutoSize.StepBased(maxFontSize = 56.sp),
+            maxLines = 1,
+        )
+        Text(
+            pluralStringResource(R.plurals.days_long, kurt.length),
+            Modifier.semantics { hideFromAccessibility() },
+            color = colors.onSky,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
     }
     if (fullLength) FullLength(kurt, onClose = { fullLength = false })
 }

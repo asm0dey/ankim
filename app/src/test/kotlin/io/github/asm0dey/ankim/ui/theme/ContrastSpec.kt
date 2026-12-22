@@ -64,6 +64,7 @@ private fun pairs(
             TextPair("$theme: inversePrimary", scheme.inversePrimary, scheme.inverseSurface),
             TextPair("$theme: onSky on sky", colors.onSky, colors.sky),
             TextPair("$theme: onSky on frost", colors.onSky, colors.frost),
+            TextPair("$theme: onSky on skyShadow", colors.onSky, colors.skyShadow),
         )
 }
 

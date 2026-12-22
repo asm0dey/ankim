@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -152,6 +154,23 @@ class KurtDrawingTest {
         compose.onNodeWithText("days long").assertIsDisplayed()
         today = kurt(1)
         compose.onNodeWithText("day long").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a screen reader stops at the drawing and not again at the number below`() {
+        show(kurt(13))
+        isReadAloud(compose.onNodeWithContentDescription("Kurt, 13 days long, 1 stripe")) shouldBe true
+        isReadAloud(compose.onNodeWithText("13")) shouldBe false
+        isReadAloud(compose.onNodeWithText("days long")) shouldBe false
+    }
+
+    /** What Android tells TalkBack about this node. */
+    private fun isReadAloud(node: SemanticsNodeInteraction): Boolean {
+        val semantics = node.fetchSemanticsNode()
+        val view = (semantics.root as ViewRootForTest).view
+        return compose.runOnIdle {
+            view.accessibilityNodeProvider.createAccessibilityNodeInfo(semantics.id)!!.isImportantForAccessibility
+        }
     }
 
     @Test
