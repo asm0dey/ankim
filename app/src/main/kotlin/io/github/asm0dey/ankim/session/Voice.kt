@@ -8,7 +8,6 @@ import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.importer.GAP
 import java.io.File
-import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -70,8 +69,8 @@ class Voice(
             player.prepare()
             player.start()
             true
-        } catch (_: IOException) {
-            // The file is damaged, or in a format that this phone can't play.
+        } catch (_: Exception) {
+            // The file is damaged, this phone can't play its format, or the player is in no state to play anything.
             false
         }
 

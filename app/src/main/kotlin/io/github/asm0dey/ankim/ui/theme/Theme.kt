@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -155,14 +156,14 @@ private val Nunito = FontFamily(font(FontWeight.SemiBold, R.font.nunito), font(F
 private fun fredoka(
     size: TextUnit,
     weight: FontWeight = FontWeight.SemiBold,
-) = TextStyle(fontFamily = Fredoka, fontWeight = weight, fontSize = size, lineHeight = 1.25.em)
+) = TextStyle(fontFamily = Fredoka, fontWeight = weight, fontSize = size, lineHeight = 1.25.em, textDirection = TextDirection.Content)
 
 private fun nunito(
     size: TextUnit,
     weight: FontWeight = FontWeight.SemiBold,
-) = TextStyle(fontFamily = Nunito, fontWeight = weight, fontSize = size, lineHeight = 1.4.em)
+) = TextStyle(fontFamily = Nunito, fontWeight = weight, fontSize = size, lineHeight = 1.4.em, textDirection = TextDirection.Content)
 
-/** Headings and buttons are Fredoka, everything else Nunito. */
+/** Headings and buttons are Fredoka, everything else Nunito. A text runs as its language does, whatever the phone's is. */
 private val AnkimTypography =
     Typography(
         displayLarge = fredoka(56.sp, FontWeight.Bold),

@@ -83,6 +83,7 @@
     <string name="your_answer">Your answer</string>
     <string name="your_answer_from">Your answer, from %s</string>
     <string name="gap">gap</string>
+    <string name="gap_with_hint">gap, hint: %s</string>
     <string name="check">Check</string>
     <string name="dont_know">I don\'t know</string>
     <string name="right">Right!</string>

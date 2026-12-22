@@ -12,11 +12,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
@@ -29,11 +32,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -58,6 +64,8 @@ import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.floats.shouldBeGreaterThan
+import io.kotest.matchers.floats.shouldBeLessThan
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -110,7 +118,9 @@ class SessionScreenTest {
     @After
     fun reset() = ShadowTextToSpeech.reset()
 
-    private val spoken get() = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()).spokenTextList
+    private fun phoneVoice() = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+
+    private val spoken get() = phoneVoice().spokenTextList
 
     private fun newModel(mode: Mode) =
         SessionViewModel(study.runner(voice::canSpeak), study.dao, voice, SavedStateHandle(mapOf("mode" to mode.name)))
@@ -691,5 +701,141 @@ class SessionScreenTest {
         type("die")
         tap("Check")
         compose.onNodeWithText("Continue").assertIsDisplayed()
+    }
+
+    private suspend fun StudyFixture.gap(
+        gap: Gap,
+        language: String = "de",
+        note: String? = null,
+    ) = item(
+        ItemKind.GAP,
+        gap.sentence.replace("[…]", gap.answer),
+        gap.answer,
+        listOf(Track(kind = TrackKind.GAP, queuedAt = 0)),
+        deckId = deck("Sentences", language),
+        gap = gap,
+        note = note,
+    )
+
+    @Test
+    fun `a gap to flip says what belongs there`() {
+        data { gap(fight) }
+        start(Mode.FLIP)
+        await("Ich sehe (gap, hint: der) Kampf.")
+        gapToFlip(fight, Color.Red).text shouldBe "Ich sehe […\u00A0(der)] Kampf."
+        tap("Ich sehe (gap, hint: der) Kampf.")
+        await("Ich sehe den Kampf.")
+    }
+
+    @Test
+    fun `a gap to flip without a hint is only a gap`() {
+        val gap = fight.copy(hint = null)
+        data { gap(gap) }
+        start(Mode.FLIP)
+        await("Ich sehe (gap) Kampf.")
+        gapToFlip(gap, Color.Red).text shouldBe "Ich sehe […] Kampf."
+    }
+
+    @Test
+    fun `a gap that is too long to type has its hint in Practice, too`() {
+        data { gap(Gap("Er will […].", "so bald wie möglich gehen", "to leave soon", null, null)) }
+        start()
+        await("Er will (gap, hint: to leave soon).")
+        compose.onNodeWithText("Tap the card to flip it").assertIsDisplayed()
+    }
+
+    private val german = Gap("Ich warte auf […].", "dich", "du", "I wait for you.", null)
+    private val arabic = Gap("أنا أسكن في […].", "بيت", "منزل", "I live in a house.", null)
+
+    private fun direction(text: String): ResolvedTextDirection {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText(
+                text,
+                substring = true,
+                useUnmergedTree = true,
+            ).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                it(layouts)
+            }
+        return layouts.single().getParagraphDirection(0)
+    }
+
+    /** How far to the right the middle of it is. */
+    private fun SemanticsNodeInteraction.x() = fetchSemanticsNode().boundsInRoot.center.x
+
+    @Test
+    @Config(qualifiers = "ar-ldrtl-w360dp-h740dp")
+    fun `a German sentence runs from left to right on an Arabic phone`() {
+        data { gap(german) }
+        start()
+        await("Fill the gap")
+        direction("Ich warte") shouldBe ResolvedTextDirection.Ltr
+        compose.onNode(hasSetTextAction()).x() shouldBeGreaterThan compose.onNodeWithText("Ich warte", substring = true).x()
+        type("dich")
+        tap("Check")
+        await("Right!")
+        direction("Ich warte auf dich.") shouldBe ResolvedTextDirection.Ltr
+    }
+
+    @Test
+    fun `an Arabic sentence runs from right to left on a German phone`() {
+        data { gap(arabic, "ar") }
+        start()
+        await("Fill the gap")
+        direction("أنا أسكن") shouldBe ResolvedTextDirection.Rtl
+        compose.onNode(hasSetTextAction()).x() shouldBeLessThan compose.onNodeWithText("أنا أسكن", substring = true).x()
+        direction("I live in a house.") shouldBe ResolvedTextDirection.Ltr
+        type("بيت")
+        tap("Check")
+        await("Right!")
+        direction("أنا أسكن في بيت.") shouldBe ResolvedTextDirection.Rtl
+    }
+
+    @Test
+    fun `an Arabic table starts on the right`() {
+        data { gap(arabic, "ar", note = "مذكر\tمؤنث\nهو\tهي") }
+        start()
+        tap("Show the rule")
+        await("مذكر")
+        compose.onNodeWithText("مذكر").x() shouldBeGreaterThan compose.onNodeWithText("مؤنث").x()
+        // The table is narrow, and the sheet is 360 wide.
+        compose.onNodeWithText("مؤنث").x() shouldBeGreaterThan 180f
+    }
+
+    @Test
+    @Config(qualifiers = "ar-ldrtl-w360dp-h740dp")
+    fun `a German table starts on the left on an Arabic phone`() {
+        data { gap(german, note = "\tMaskulin\tFeminin\nNominativ\tder\tdie") }
+        start()
+        tap("Show the rule")
+        await("Maskulin")
+        compose.onNodeWithText("Maskulin").x() shouldBeLessThan compose.onNodeWithText("Feminin").x()
+    }
+
+    @Test
+    fun `nothing is heard after the user has left the app`() {
+        data { gap(fight) }
+        start()
+        type("den")
+        tap("Check")
+        await("Right!")
+        until { spoken == listOf("Ich sehe den Kampf.") }
+        phoneVoice().isStopped shouldBe false
+        compose.runOnIdle { phone.lifecycle.currentState = Lifecycle.State.CREATED }
+        until { phoneVoice().isStopped }
+    }
+
+    @Test
+    fun `a word that was about to be spoken isn't heard after the user has left the app`() {
+        data { gap(fight) }
+        start()
+        type("den")
+        await("Check")
+        look()
+        compose.runOnIdle {
+            model!!.type(model!!.ui as SessionUi.Question, "den") shouldBe true
+            phone.lifecycle.currentState = Lifecycle.State.CREATED
+        }
+        until { spoken.isNotEmpty() && phoneVoice().isStopped }
     }
 }

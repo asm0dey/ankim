@@ -1,7 +1,10 @@
 package io.github.asm0dey.ankim.ui
 
+import android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR
+import android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -14,13 +17,16 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.ui.theme.ClayButton
@@ -41,10 +47,15 @@ internal fun RuleSheet(
     ) {
         for (part in parts(note)) {
             if (part.first().size > 1) {
-                Table(part)
+                val direction = directionOf(part)
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Box(Modifier.fillMaxWidth()) { Table(part, direction) }
+                }
             } else {
                 Text(
                     part.joinToString("\n") { it.single() },
+                    // A short text can start on the other side, too.
+                    Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.bodyLarge,
                 )
@@ -69,9 +80,20 @@ internal fun parts(note: String): List<List<List<String>>> {
     return parts
 }
 
+/** The side on which a table begins is that of its first letter, not that of the phone. */
+@Composable
+private fun directionOf(rows: List<List<String>>): LayoutDirection {
+    val text = rows.flatten().joinToString(" ")
+    val ofPhone = if (LocalLayoutDirection.current == LayoutDirection.Rtl) FIRSTSTRONG_RTL else FIRSTSTRONG_LTR
+    return if (ofPhone.isRtl(text, 0, text.length)) LayoutDirection.Rtl else LayoutDirection.Ltr
+}
+
 /** Each column is as wide as its widest cell. Cells are placed row by row, as TalkBack reads them. */
 @Composable
-private fun Table(rows: List<List<String>>) {
+private fun Table(
+    rows: List<List<String>>,
+    direction: LayoutDirection,
+) {
     val line = MaterialTheme.colorScheme.outlineVariant
     val columns = rows.maxOf { it.size }
     Layout(
@@ -85,7 +107,7 @@ private fun Table(rows: List<List<String>>) {
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Start,
+                        textAlign = if (direction == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
                     )
                 }
             }

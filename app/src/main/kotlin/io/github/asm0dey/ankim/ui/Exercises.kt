@@ -32,8 +32,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -182,6 +184,30 @@ private fun filled(gap: Gap): AnnotatedString {
     }
 }
 
+/** The sentence, with what is known about the answer in the gap. */
+internal fun gapToFlip(
+    gap: Gap,
+    muted: Color,
+): AnnotatedString =
+    buildAnnotatedString {
+        val hint = gap.hint ?: return@buildAnnotatedString append(gap.sentence)
+        append(gap.sentence.substringBefore(GAP))
+        withStyle(SpanStyle(color = muted)) { append("[…\u00A0($hint)]") }
+        append(gap.sentence.substringAfter(GAP))
+    }
+
+/** [gapToFlip], with words for the signs that TalkBack doesn't read. */
+@Composable
+private fun GapToFlip(
+    gap: Gap,
+    language: String?,
+) {
+    val shown = gapToFlip(gap, MaterialTheme.colorScheme.onSurfaceVariant)
+    val name = gap.hint?.let { stringResource(R.string.gap_with_hint, it) } ?: stringResource(R.string.gap)
+    val read = gap.sentence.replace(GAP, "($name)")
+    Text(shown, Modifier.clearAndSetSemantics { text = AnnotatedString(read) }, style = promptStyle(shown.text, language))
+}
+
 /** A card to tap, and then to swipe: to the left if it was forgotten, to the right if not. */
 @Composable
 internal fun FlipCard(
@@ -235,9 +261,13 @@ internal fun FlipCard(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val gap = question.item.gap?.takeIf { question.isGap }
-            val asks = language.takeIf { kind == TrackKind.UNDERSTAND || kind == TrackKind.FIELD || gap != null }
+            val asks = language.takeIf { kind == TrackKind.UNDERSTAND || kind == TrackKind.FIELD }
             val answers = language.takeIf { kind == TrackKind.RECALL || kind == TrackKind.FIELD }
             when {
+                !question.isFlipped && gap != null -> {
+                    GapToFlip(gap, language)
+                }
+
                 !question.isFlipped -> {
                     Text(exercise.front, style = promptStyle(exercise.front, asks))
                 }

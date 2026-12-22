@@ -4,6 +4,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -93,11 +94,12 @@ internal fun AnswerField(
                     contentAlignment = Alignment.CenterStart,
                     propagateMinConstraints = true,
                 ) {
+                    // As wide as the field, because a text can start on either side.
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (typed.text.isEmpty() && hint != null) {
-                            Text(hint, color = scheme.onSurfaceVariant, style = style, maxLines = 1)
+                            Text(hint, Modifier.fillMaxWidth(), color = scheme.onSurfaceVariant, style = style, maxLines = 1)
                         }
-                        field()
+                        Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { field() }
                     }
                 }
             },

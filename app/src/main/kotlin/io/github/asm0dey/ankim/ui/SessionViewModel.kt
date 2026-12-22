@@ -201,6 +201,7 @@ class SessionViewModel(
     fun onHidden() {
         if (isInFront) lookedMs += SystemClock.elapsedRealtime() - lookingSince
         isInFront = false
+        voice.stop()
     }
 
     override fun onCleared() = voice.stop()

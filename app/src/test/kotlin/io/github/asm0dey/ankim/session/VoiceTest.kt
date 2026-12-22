@@ -61,16 +61,13 @@ class VoiceTest {
 
     private fun recording(
         name: String,
-        works: Boolean = true,
+        failure: Exception? = null,
     ): String {
         val source = DataSource.toDataSource(media.newFile(name).path)
-        if (works) {
-            ShadowMediaPlayer.addMediaInfo(
-                source,
-                MediaInfo(1000, 0),
-            )
-        } else {
-            ShadowMediaPlayer.addException(source, IOException("broken"))
+        when (failure) {
+            is IOException -> ShadowMediaPlayer.addException(source, failure)
+            is RuntimeException -> ShadowMediaPlayer.addException(source, failure)
+            else -> ShadowMediaPlayer.addMediaInfo(source, MediaInfo(1000, 0))
         }
         return name
     }
@@ -131,8 +128,19 @@ class VoiceTest {
     fun `a recording that is missing or broken is replaced by the phone's voice`() =
         runBlocking<Unit> {
             say(word("Haus", "gone"))
-            say(word("Maus", recording("broken", works = false)))
+            say(word("Maus", recording("broken", IOException("broken"))))
             eventually(5.seconds) { spoken shouldContainExactly listOf("Haus", "Maus") }
+        }
+
+    @Test
+    fun `a player that fails doesn't take the app with it`() =
+        runBlocking<Unit> {
+            say(word("Haus", recording("house", IllegalStateException())))
+            eventually(5.seconds) { spoken shouldContainExactly listOf("Haus") }
+            // Without a voice for the language there is just no sound.
+            say(word("дом", recording("dom", IllegalStateException())), "ru")
+            say(word("Maus"))
+            spoken shouldContainExactly listOf("Haus", "Maus")
         }
 
     @Test
