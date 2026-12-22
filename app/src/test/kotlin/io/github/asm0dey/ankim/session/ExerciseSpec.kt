@@ -18,12 +18,14 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContainAnyOf
 import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
+import kotlin.time.measureTimedValue
 
 // All decks are made up.
 
@@ -266,6 +268,46 @@ class ExerciseSpec :
                         nouns + word("la luz", "light", "las luces", spanish.articles),
                 )
             pick.shouldBeInstanceOf<Exercise.Pick>().answer shouldBe "las mesas"
+        }
+
+        context("a word of the deck is no typo, however its letters are compared") {
+            val words =
+                listOf(
+                    Triple("schließen", "schießen", null),
+                    Triple("schießen", "schließen", null),
+                    Triple("die Größen", "die Größe", null),
+                    Triple("die Straßen", "die Gasse", "Straße"),
+                    Triple("conﬁanzas", "casa", "conﬁanza"),
+                    Triple("perﬁlar", "perﬁla", null),
+                )
+            for ((asked, other, form) in words) {
+                test("$asked, $other, $form") {
+                    val item = word(asked, "asked", form, german.articles)
+                    val pool = german.pool + item + word(other, "other", null, german.articles)
+                    val type = german.ask(item, TrackKind.RECALL, 3f, pool = pool).shouldBeInstanceOf<Exercise.Type>()
+                    type.check(form ?: other.substringAfter(' ')) shouldBe Rating.AGAIN
+                }
+            }
+        }
+
+        context("a hostile deck takes no time and gives no endless options") {
+            val asked = word("Lampe", "lamp", "Lampen")
+            val decks =
+                mapOf(
+                    "long endings" to List(3_000) { word("Wort$it", "sense $it", "Wort$it" + "e".repeat(2_000 + it % 10)) },
+                    "long values" to List(3_000) { word("a".repeat(290) + it, "sense $it", ("b" + "a".repeat(150)).repeat(20)) },
+                    "just short enough" to List(3_000) { word("a".repeat(290) + it, "sense $it", ("b" + "a".repeat(148)).repeat(2)) },
+                )
+            for ((name, deck) in decks) {
+                test(name) {
+                    for (item in listOf(asked, deck[0])) {
+                        val (exercise, time) =
+                            measureTimedValue { german.ask(item, TrackKind.FIELD, field = PLURAL, pool = deck + asked) }
+                        time shouldBeLessThan 2.seconds
+                        (exercise as? Exercise.Pick)?.options.orEmpty().forAll { it.length shouldBeLessThanOrEqual 300 }
+                    }
+                }
+            }
         }
 
         test("strange items get some exercise") {

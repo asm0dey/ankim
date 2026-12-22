@@ -1,12 +1,15 @@
 package io.github.asm0dey.ankim.session
 
 import io.github.asm0dey.ankim.fsrs.Rating
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.core.spec.style.scopes.FunSpecContainerScope
 import io.kotest.datatest.withData
 import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import java.util.Locale
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
@@ -143,6 +146,9 @@ class AnswerCheckSpec :
                 "laufen" to "gehen, laufen …",
                 "laufen" to "gehen, laufen...",
                 "correr" to "andar, correr…",
+                "Hallo" to "„Hallo!“, „Guten Tag!“",
+                "Guten Tag" to "„Hallo!“, „Guten Tag!“",
+                "Hola" to "«¡Hola!», «¡Buenos días!»",
                 "ለ" to "ሀ፣ ለ",
                 "ለ" to "ሀ፤ ለ",
                 "պարոն" to "այո՝ պարոն",
@@ -171,6 +177,10 @@ class AnswerCheckSpec :
                 "That fits too. This one starts with “Ó”."
             // Without its lead value, it is the same word.
             checkTyped("Band", listOf("die Band", "Band"), true, alsoFits = listOf("der Band", "Band")) shouldBe Verdict(Rating.GOOD)
+        }
+
+        test("the note never cuts a character in half") {
+            checkTyped("coche", listOf("🚗"), true, alsoFits = listOf("coche")).note shouldBe "That fits too. This one starts with “🚗”."
         }
 
         test("comparing with a whole deck takes a shorter way to the same result") {
@@ -219,6 +229,29 @@ class AnswerCheckSpec :
                     "?",
                     "!?",
                     "- ?",
+                    "schließen",
+                    "schießen",
+                    "die Größen",
+                    "Größe",
+                    "Größen",
+                    "die Straßen",
+                    "Straßen",
+                    "Straße",
+                    "Straßenfest",
+                    "oﬃcina",
+                    "oficina",
+                    "ﬁnanzas",
+                    "ﬁnanza",
+                    "conﬁanza",
+                    "conﬁanzas",
+                    "éééééé",
+                    "e\u0301e\u0301e\u0301e\u0301e\u0301",
+                    "각각각각각각",
+                    "각각각각각",
+                    "𐐨𐐨𐐨𐐨𐐨𐐨",
+                    "𐐨𐐨𐐨𐐨𐐨",
+                    "abcde𐐨f",
+                    "abcdef",
                 )
             for (one in texts) {
                 val set = AnswerSet(listOf(one))
@@ -233,6 +266,52 @@ class AnswerCheckSpec :
             }
             AnswerSet(listOf("Kirche")).isClose("Kirche") shouldBe false
             AnswerSet(listOf("Kirche")).isClose("Dom") shouldBe false
+        }
+
+        test("whatever is a typo is found in the deck") {
+            val random = Random(1)
+            val letters =
+                listOf(
+                    "a",
+                    "b",
+                    "É",
+                    "e\u0301",
+                    "ß",
+                    "ﬁ",
+                    "ﬃ",
+                    "ŉ",
+                    "ǆ",
+                    "İ",
+                    "각",
+                    "\u1100\u1161",
+                    "ﾊﾟ",
+                    "㌔",
+                    "𐐀",
+                    "𝒜",
+                    "й",
+                    "-",
+                    "’",
+                    " ",
+                )
+            var typos = 0
+            repeat(20_000) {
+                val one = List(random.nextInt(4, 10)) { letters.random(random) }
+                val at = random.nextInt(one.size)
+                val changed = one.toMutableList()
+                when (random.nextInt(4)) {
+                    0 -> changed.add(at, letters.random(random))
+                    1 -> changed.removeAt(at)
+                    2 -> changed[at] = letters.random(random)
+                    else -> changed.add(random.nextInt(one.size), changed.removeAt(at))
+                }
+                val answer = one.joinToString("")
+                val typed = changed.joinToString("")
+                if (checkTyped(typed, listOf(answer), true).rating == Rating.HARD) {
+                    typos++
+                    withClue("$typed for $answer") { AnswerSet(listOf(answer)).isClose(typed) shouldBe true }
+                }
+            }
+            typos shouldBeGreaterThan 1000
         }
 
         test("without any letter, the text itself counts") {

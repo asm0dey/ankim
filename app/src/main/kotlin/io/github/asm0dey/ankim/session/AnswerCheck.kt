@@ -51,10 +51,12 @@ private const val SENTENCE_END = """(?:[$SENTENCE_TERMINALS]|(?<!\.)\.)"""
 private val sentenceEnd = Regex(SENTENCE_END)
 
 /** They can follow the end of a sentence. */
-private val closing = Regex("""[\p{Pe}\p{Pf}\p{Pi}"'\s]""")
+private const val CLOSING = """[\p{Pe}\p{Pf}\p{Pi}"'\s]"""
+
+private val closing = Regex(CLOSING)
 
 /** Between the clauses of a sentence, a comma doesn't separate answers. After the end of another sentence it does. */
-private val separatorInSentence = Regex("""(?<!$SENTENCE_END)[$SEPARATORS&&[^/\n]]""")
+private val separatorInSentence = Regex("""(?=[$SEPARATORS])(?<!$SENTENCE_END$CLOSING{0,3})[^/\n]""")
 
 /** Accents that stand alone are apostrophes to whoever types them. NFKC would put them on a letter. */
 private val loneAccents = Regex("""[\p{Sk}\u02BB-\u02BD]""")
@@ -97,7 +99,11 @@ private fun variants(typed: String): List<String> {
     return listOf(whole, withoutOptional(whole)).filter { it == whole || hasText(it) }.distinct()
 }
 
-private fun firstLetter(answer: String) = withoutOptional(normalized(answer)).let { firstLetter.find(it)?.value ?: it.take(1) }
+private fun firstLetter(answer: String) =
+    withoutOptional(normalized(answer)).let {
+        firstLetter.find(it)?.value
+            ?: it.take(if (it.firstOrNull()?.isHighSurrogate() == true) 2 else 1)
+    }
 
 /** Everything that is right when [answer] is, each as [key] makes it. */
 internal fun answerKeys(answer: String): Set<String> {
@@ -157,11 +163,14 @@ internal class AnswerSet(
     }
 
     /** One typo in a long word leaves its first or its last two letters. */
-    private fun mayBeClose(text: String) =
-        keys.any {
-            it.length >= MIN_TYPO_LETTERS && it.length <= text.length + 1 &&
+    private fun mayBeClose(text: String): Boolean {
+        // A character that needs care can become several.
+        val longest = if (text.any { it >= '\u0080' && simpleKey(it) == NOT_SIMPLE }) Int.MAX_VALUE else text.length + 1
+        return keys.any {
+            it.length >= MIN_TYPO_LETTERS && it.codePointCount(0, it.length) <= longest &&
                 (hasLetters(text, it.take(2)) || hasLetters(text, it.takeLast(2)))
         }
+    }
 
     /** Whether [letters] are in [text] in this order, as they are if [text] is right for them. True if that is hard to tell. */
     private fun hasLetters(

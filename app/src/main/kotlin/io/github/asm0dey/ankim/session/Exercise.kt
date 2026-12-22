@@ -263,7 +263,8 @@ private class Neighbours(
         random: Random,
     ): List<String>? {
         // Another note can have another right value for the same word.
-        val taken = (sameWord.map { it.item } + item).flatMap { it.extras }.flatMapTo(HashSet()) { answerKeys(it.value) }
+        val values = (sameWord.map { it.item } + item).flatMap { it.extras }.map { it.value }
+        val taken = values.filter { it.length <= MAX_OPTION }.flatMapTo(HashSet(), ::answerKeys)
         return options(extra.value, madeUp(extra.name), taken, random) { other -> other.extras.find { it.name == extra.name }?.value }
     }
 
@@ -285,7 +286,7 @@ private class Neighbours(
         val made =
             preferred
                 .asSequence()
-                .filter(::isNew)
+                .filter { it.length <= MAX_OPTION && isNew(it) }
                 .take(MADE_UP)
                 .toList()
                 .shuffled(random)
@@ -324,6 +325,7 @@ private class Neighbours(
 
     /** What the word's value would be if it changed like other words of the deck, the likeliest first. */
     private fun madeUp(field: String): List<String> {
+        if (word.length > MAX_OPTION) return emptyList()
         val word = stem(word)
         val last = word.lastOrNull() ?: return emptyList()
         // How often each change happens after the same last letter, and at all.
@@ -333,7 +335,8 @@ private class Neighbours(
             val value =
                 note.item.extras
                     .find { it.name == field }
-                    ?.value ?: continue
+                    ?.value
+                    ?.takeIf { it.length <= MAX_OPTION } ?: continue
             val other = stem(note.word)
             values += value
             val count = counts.getOrPut(changeOf(other, value) ?: continue) { IntArray(2) }
@@ -372,10 +375,12 @@ private fun changeOf(
     if (word.isEmpty() || value.isEmpty() || !hasText(value.takeLast(1))) return null
     val start = word.commonPrefixWith(value)
     if (start.length < MIN_SAME) {
-        for (length in word.length downTo MIN_SAME) {
-            val at = value.indexOf(word.take(length))
-            if (at > 0) return Change(value.take(at), word.drop(length), value.drop(at + length))
-        }
+        fun sameFrom(at: Int) =
+            (0 until minOf(word.length, value.length - at)).firstOrNull { word[it] != value[at + it] }
+                ?: minOf(word.length, value.length - at)
+        val at = (1..value.lastIndex).maxByOrNull(::sameFrom) ?: 0
+        val length = sameFrom(at)
+        if (at > 0 && length >= MIN_SAME) return Change(value.take(at), word.drop(length), value.drop(at + length))
     }
     return if (start.isEmpty()) null else Change("", word.drop(start.length), value.drop(start.length))
 }
