@@ -7,11 +7,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.Rating
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -34,8 +35,9 @@ class AnkimDaoTest {
         val item =
             Item(
                 sourceKey = "$deck/Haus",
-                deckId = dao.insertDeck(Deck(name = deck, enabled = enabled)),
+                deckId = dao.insertDeck(Deck(name = deck, enabled = enabled, language = "de")),
                 kind = ItemKind.WORD,
+                position = 7,
                 front = "Haus",
                 back = "house",
                 audio = "haus.mp3",
@@ -57,7 +59,7 @@ class AnkimDaoTest {
 
     @Test
     fun `an item with its tracks comes back unchanged`() =
-        runBlocking {
+        runBlocking<Unit> {
             val item = item()
             val first = Fsrs().next(null, 0f, Rating.GOOD)
             val reviewed =
@@ -74,39 +76,50 @@ class AnkimDaoTest {
 
             val (storedReviewed, storedNew) = tracks(item, reviewed, new)
 
-            assertEquals(item, dao.item(item.id))
-            assertEquals(reviewed.copy(id = storedReviewed.id, itemId = item.id), storedReviewed)
-            assertEquals(new.copy(id = storedNew.id, itemId = item.id), storedNew)
-            assertNull(storedNew.memory)
+            dao.item(item.id) shouldBe item
+            storedReviewed shouldBe reviewed.copy(id = storedReviewed.id, itemId = item.id)
+            storedNew shouldBe new.copy(id = storedNew.id, itemId = item.id)
+            storedNew.memory shouldBe null
+        }
+
+    @Test
+    fun `a gap comes back whole, and a word without one has none`() =
+        runBlocking<Unit> {
+            val word = item()
+            val gap = Gap("Ich habe […] Katze.", "eine", hint = null, meaning = null, note = null, audio = null)
+            val gapCard = word.copy(id = 0, sourceKey = "gap", kind = ItemKind.GAP, gap = gap)
+
+            dao.item(dao.insertItem(gapCard))?.gap shouldBe gap
+            dao.item(word.id)?.gap shouldBe null
         }
 
     @Test
     fun `recordAnswer saves the review and the track together, or neither`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (track) = tracks(item(), Track(kind = TrackKind.RECALL))
             val answered = track.copy(dueAt = 500, lastReviewAt = 100)
 
             // The review's insert fails on its foreign key after the track was already updated.
-            assertThrows(SQLiteConstraintException::class.java) {
-                runBlocking { dao.recordAnswer(review(trackId = track.id + 1), answered) }
+            shouldThrow<SQLiteConstraintException> {
+                dao.recordAnswer(review(trackId = track.id + 1), answered)
             }
             // A track that isn't there must not leave its review behind.
-            assertThrows(IllegalStateException::class.java) {
-                runBlocking { dao.recordAnswer(review(track.id), answered.copy(id = track.id + 1)) }
+            shouldThrow<IllegalStateException> {
+                dao.recordAnswer(review(track.id), answered.copy(id = track.id + 1))
             }
-            assertEquals(listOf(track), dao.tracks(track.itemId))
-            assertEquals(emptyList<Review>(), dao.reviews(track.id))
+            dao.tracks(track.itemId) shouldBe listOf(track)
+            dao.reviews(track.id).shouldBeEmpty()
 
             dao.recordAnswer(review(track.id), answered)
 
-            assertEquals(listOf(answered), dao.tracks(track.itemId))
+            dao.tracks(track.itemId) shouldBe listOf(answered)
             val saved = dao.reviews(track.id).single()
-            assertEquals(review(track.id).copy(id = saved.id), saved)
+            saved shouldBe review(track.id).copy(id = saved.id)
         }
 
     @Test
     fun `tracks of a disabled deck are not returned as due`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (due) =
                 tracks(
                     item("on"),
@@ -116,12 +129,12 @@ class AnkimDaoTest {
                 )
             tracks(item("off", enabled = false), Track(kind = TrackKind.UNDERSTAND, dueAt = 100))
 
-            assertEquals(listOf(due), dao.dueTracks(now = 100))
+            dao.dueTracks(now = 100) shouldBe listOf(due)
         }
 
     @Test
     fun `deleting a deck deletes its items, tracks and reviews`() =
-        runBlocking {
+        runBlocking<Unit> {
             val gone = item("gone")
             val kept = item("kept")
             val (goneTrack) = tracks(gone, Track(kind = TrackKind.PLAIN))
@@ -131,10 +144,10 @@ class AnkimDaoTest {
 
             dao.deleteDeck(gone.deckId)
 
-            assertNull(dao.item(gone.id))
-            assertEquals(emptyList<Track>(), dao.tracks(gone.id))
-            assertEquals(emptyList<Review>(), dao.reviews(goneTrack.id))
-            assertEquals(kept, dao.item(kept.id))
-            assertEquals(1, dao.reviews(keptTrack.id).size)
+            dao.item(gone.id) shouldBe null
+            dao.tracks(gone.id).shouldBeEmpty()
+            dao.reviews(goneTrack.id).shouldBeEmpty()
+            dao.item(kept.id) shouldBe kept
+            dao.reviews(keptTrack.id) shouldHaveSize 1
         }
 }

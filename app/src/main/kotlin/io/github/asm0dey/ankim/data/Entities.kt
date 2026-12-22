@@ -10,9 +10,9 @@ import io.github.asm0dey.ankim.fsrs.Rating
 
 // Times are epoch milliseconds.
 
-enum class ItemKind { WORD, PLAIN }
+enum class ItemKind { WORD, GAP, PLAIN }
 
-enum class TrackKind { UNDERSTAND, RECALL, ARTICLE, PLURAL, PLAIN }
+enum class TrackKind { UNDERSTAND, RECALL, ARTICLE, PLURAL, GAP, PLAIN }
 
 enum class Gender(
     val article: String,
@@ -29,6 +29,8 @@ data class Deck(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val enabled: Boolean,
+    /** What the deck teaches, as a BCP 47 tag such as `de`. Null for no language. */
+    val language: String?,
 )
 
 /** Which fields of an imported note type hold what. */
@@ -36,10 +38,27 @@ data class Deck(
 data class NoteMapping(
     @PrimaryKey val noteTypeKey: String,
     val isWords: Boolean,
-    val germanField: String,
+    val wordField: String,
     val meaningField: String,
+    val articleField: String?,
+    val pluralField: String?,
+    val exampleField: String?,
     val audioField: String?,
     val imageField: String?,
+)
+
+/** A sentence with a missing form. */
+data class Gap(
+    /** Has [io.github.asm0dey.ankim.importer.GAP] where [answer] belongs. */
+    val sentence: String,
+    val answer: String,
+    val hint: String?,
+    /** Shown with the question. */
+    val meaning: String?,
+    /** Shown after the answer. */
+    val note: String?,
+    /** The sentence, read aloud. */
+    val audio: String?,
 )
 
 @Entity(
@@ -53,12 +72,15 @@ data class Item(
     val sourceKey: String,
     val deckId: Long,
     val kind: ItemKind,
+    /** The order in which new items are studied. */
+    val position: Int,
     val front: String,
     val back: String,
     val audio: String? = null,
     val image: String? = null,
     val gender: Gender? = null,
     val plurals: List<String> = emptyList(),
+    @Embedded(prefix = "gap_") val gap: Gap? = null,
 )
 
 @Entity(

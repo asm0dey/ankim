@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "65d27368e16ddb30856d099adabc9059",
+    "identityHash": "2a4b043c90576a1c391e1a036e554f6a",
     "entities": [
       {
         "tableName": "Deck",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `enabled` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `language` TEXT)",
         "fields": [
           {
             "fieldPath": "id",
@@ -25,6 +25,11 @@
             "columnName": "enabled",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "language",
+            "columnName": "language",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -36,7 +41,7 @@
       },
       {
         "tableName": "NoteMapping",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`noteTypeKey` TEXT NOT NULL, `isWords` INTEGER NOT NULL, `germanField` TEXT NOT NULL, `meaningField` TEXT NOT NULL, `audioField` TEXT, `imageField` TEXT, PRIMARY KEY(`noteTypeKey`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`noteTypeKey` TEXT NOT NULL, `isWords` INTEGER NOT NULL, `wordField` TEXT NOT NULL, `meaningField` TEXT NOT NULL, `articleField` TEXT, `pluralField` TEXT, `exampleField` TEXT, `audioField` TEXT, `imageField` TEXT, PRIMARY KEY(`noteTypeKey`))",
         "fields": [
           {
             "fieldPath": "noteTypeKey",
@@ -51,8 +56,8 @@
             "notNull": true
           },
           {
-            "fieldPath": "germanField",
-            "columnName": "germanField",
+            "fieldPath": "wordField",
+            "columnName": "wordField",
             "affinity": "TEXT",
             "notNull": true
           },
@@ -61,6 +66,21 @@
             "columnName": "meaningField",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "articleField",
+            "columnName": "articleField",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pluralField",
+            "columnName": "pluralField",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "exampleField",
+            "columnName": "exampleField",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "audioField",
@@ -82,7 +102,7 @@
       },
       {
         "tableName": "Item",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sourceKey` TEXT NOT NULL, `deckId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `front` TEXT NOT NULL, `back` TEXT NOT NULL, `audio` TEXT, `image` TEXT, `gender` TEXT, `plurals` TEXT NOT NULL, FOREIGN KEY(`deckId`) REFERENCES `Deck`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sourceKey` TEXT NOT NULL, `deckId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `position` INTEGER NOT NULL, `front` TEXT NOT NULL, `back` TEXT NOT NULL, `audio` TEXT, `image` TEXT, `gender` TEXT, `plurals` TEXT NOT NULL, `gap_sentence` TEXT, `gap_answer` TEXT, `gap_hint` TEXT, `gap_meaning` TEXT, `gap_note` TEXT, `gap_audio` TEXT, FOREIGN KEY(`deckId`) REFERENCES `Deck`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -106,6 +126,12 @@
             "fieldPath": "kind",
             "columnName": "kind",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
             "notNull": true
           },
           {
@@ -140,6 +166,36 @@
             "columnName": "plurals",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "gap.sentence",
+            "columnName": "gap_sentence",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gap.answer",
+            "columnName": "gap_answer",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gap.hint",
+            "columnName": "gap_hint",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gap.meaning",
+            "columnName": "gap_meaning",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gap.note",
+            "columnName": "gap_note",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gap.audio",
+            "columnName": "gap_audio",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -456,7 +512,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '65d27368e16ddb30856d099adabc9059')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2a4b043c90576a1c391e1a036e554f6a')"
     ]
   }
 }
