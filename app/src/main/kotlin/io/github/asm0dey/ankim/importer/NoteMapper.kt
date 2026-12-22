@@ -48,11 +48,6 @@ private const val MAX_NOTE_TEXT = 4_000_000
 /** Deeper nested cloze gaps are left as text. Anki itself allows fewer. */
 private const val MAX_CLOZE_DEPTH = 10
 
-// Characters without a meaning of their own, which no deck contains.
-private const val WORD_MARK = "\uE000"
-private const val MEANING_MARK = "\uE001"
-private const val SOUND_MARK = "\uE003"
-
 private val whitespace = Regex("""\s+""")
 internal val blank = Regex("_{3,}")
 private val clozeToken = Regex("""\{\{c(\d{1,5}(?:,\d{1,5}){0,20})::|::|\}\}""")
@@ -62,6 +57,21 @@ private val answerId = Regex("""\bid\s*=\s*["']?answer\b""", RegexOption.IGNORE_
 
 /** Takes the place of `<hr id=answer>`, Anki's mark between the repeated question and the answer. */
 private const val ANSWER_LINE = "\uE002"
+
+/** Holds the number of a field. The character around it is no text in any language. */
+private val fieldMark = Regex("\uFFFE(\\d+)\uFFFE")
+
+/** By name, what to put into a template to find out with [markedFields] what it shows. */
+internal fun fieldMarks(fields: List<String>): Map<String, String> =
+    fields.withIndex().associate { (at, name) -> name to "\uFFFE$at\uFFFE" }
+
+/** The numbers of the fields in a cleaned [text], in order. Cleaning drops whatever isn't visible: comments, scripts and attributes. */
+internal fun markedFields(text: String): List<Int> =
+    fieldMark
+        .findAll(text)
+        .map { it.groupValues[1].toInt() }
+        .distinct()
+        .toList()
 
 /** The words, gap cards and plain cards of [note]. Empty if there is nothing to ask, or far too much. */
 fun mapNote(
@@ -76,7 +86,7 @@ fun mapNote(
     if (type.isCloze) return cards.asSequence().mapNotNull { clozeCard(note, it, type, mapping, fields, filled) }.upToLimit()
 
     val templates = type.templates.associateBy { it.ord }
-    val faces = cards.mapNotNull { card -> templates[card.ord]?.let { CardFaces(card, it, note, mapping, fields, filled) } }
+    val faces = cards.mapNotNull { card -> templates[card.ord]?.let { CardFaces(card, it, note, type, mapping, fields, filled) } }
     if (!mapping.isWords || mapping.meaningField == null || faces.any { it.gapCard() != null }) {
         return faces.asSequence().mapNotNull { it.gapCard() ?: it.plainCard() }.upToLimit()
     }
@@ -85,7 +95,8 @@ fun mapNote(
     val wordCards = mutableMapOf<TrackKind, CardFaces>()
     val others = faces.filter { face -> face.wordTrack()?.let { wordCards.putIfAbsent(it, face) == null } != true }
     val histories = wordCards.flatMap { (track, face) -> face.card.histories(track).toList() }.toMap()
-    return (sequenceOf(word.copy(histories = histories)) + others.asSequence().mapNotNull { it.plainCard() }).upToLimit()
+    val plain = others.asSequence().filterNot { it.repeatsWord() }.mapNotNull { it.plainCard() }
+    return (sequenceOf(word.copy(histories = histories)) + plain).upToLimit()
 }
 
 /** All or nothing: half a note would look like a complete one. */
@@ -114,7 +125,7 @@ private fun word(
     val meaningSide = clean(mapping.meaningField)
     if (wordSide.text.isEmpty() || meaningSide.text.isEmpty()) return null
 
-    val values = mapping.extraFields.map { it to clean(it.name).text }.filter { (_, value) -> value.length in 1..MAX_ASKED }
+    val values = mapping.extraFields.map { it to clean(it.name).text }.filter { (_, value) -> value.isNotEmpty() }
     val before = values.find { (field) -> field.beforeWord }?.second.orEmpty()
     val isThere = before.isEmpty() || wordSide.text.startsWith("$before ", ignoreCase = true)
     return DraftItem(
@@ -125,22 +136,23 @@ private fun word(
         example = fields[mapping.exampleField]?.takeIf { it.isNotBlank() && it.length <= MAX_TEXT },
         extras =
             values
-                .filter { (field, value) -> value !in field.ignored && (field.options.isEmpty() || value in field.options) }
+                .filter { (field, value) -> if (field.options.isEmpty()) value.length <= MAX_ASKED else value in field.options }
+                .filter { (field, value) -> value !in field.ignored }
                 .map { (field, value) -> Extra(field.name, value, field.options) },
-        note = fields.note(mapping),
+        note = fields.note(mapping.noteField),
         audio = clean(mapping.audioField).audio ?: wordSide.audio,
         image = clean(mapping.imageField).image ?: wordSide.image ?: meaningSide.image,
     )
 }
 
-private fun Map<String, String>.note(mapping: NoteMapping) =
-    cleanField(get(mapping.noteField).orEmpty(), keepTables = true).text.ifEmpty { null }
+private fun Map<String, String>.note(field: String?) = cleanField(get(field).orEmpty(), keepTables = true).text.ifEmpty { null }
 
 /** Both sides of a card, as Anki would show them. */
 private class CardFaces(
     val card: AnkiCard,
     private val template: AnkiTemplate,
     note: AnkiNote,
+    private val type: AnkiNoteType,
     private val mapping: NoteMapping,
     private val fields: Map<String, String>,
     /** The fields with any content. */
@@ -148,7 +160,7 @@ private class CardFaces(
 ) {
     val key = "${note.guid}:${card.ord}"
     private val front = cleanField(question(fields::get))
-    private val note = fields.note(mapping)
+    private val note = fields.note(mapping.noteField)
 
     private fun question(field: (String) -> String?) =
         render(template.question, filled) { filters, name -> if ("type" in filters) null else field(name) }
@@ -159,25 +171,31 @@ private class CardFaces(
         field: (String) -> String? = fields::get,
     ) = render(template, filled) { _, name -> if (name == "FrontSide") frontSide else field(name) }
 
+    private val marks by lazy { fieldMarks(type.fields) }
+    private val asked by lazy { shown(question(marks::get)) }
+
+    /** Without the fields that are there only as a part of the repeated question. */
+    private val answered by lazy { shown(answer("", template.answer, marks::get)) }
+
+    private fun shown(html: String) = markedFields(cleanField(html).text).map(type.fields::get).toSet()
+
     /** Which direction of the word this card asks for, null for neither. */
-    fun wordTrack(): TrackKind? {
-        // Cleaning drops whatever isn't visible: comments, scripts and attributes.
-        val mark = { name: String ->
-            when (name) {
-                mapping.wordField -> WORD_MARK
-                mapping.meaningField -> MEANING_MARK
-                mapping.audioField -> SOUND_MARK
-                else -> null
-            }
-        }
-        val asked = cleanField(question(mark)).text
-        val answered = cleanField(answer("", template.answer, mark)).text
-        return when {
-            (WORD_MARK in asked || SOUND_MARK in asked) && MEANING_MARK !in asked && MEANING_MARK in answered -> TrackKind.UNDERSTAND
-            MEANING_MARK in asked && WORD_MARK !in asked && WORD_MARK in answered -> TrackKind.RECALL
+    fun wordTrack(): TrackKind? =
+        when {
+            (mapping.wordField in asked || mapping.audioField in asked) && isAnswer(mapping.meaningField) -> TrackKind.UNDERSTAND
+            mapping.meaningField in asked && isAnswer(mapping.wordField) -> TrackKind.RECALL
             else -> null
         }
-    }
+
+    private fun isAnswer(field: String?) = field !in asked && field in answered
+
+    /** The fields with text that only the answer has. */
+    private fun added() = (answered - asked).filter { cleanField(fields[it].orEmpty()).text.isNotEmpty() }
+
+    /** Whether it shows both sides of the word, asks for nothing that the word doesn't ask for, and has no history to lose. */
+    fun repeatsWord() =
+        mapping.wordField in asked && mapping.meaningField in asked && card.histories(TrackKind.PLAIN).isEmpty() &&
+            (added() - mapping.extraFields.map { it.name }.toSet()).all { it == mapping.noteField }
 
     fun gapCard(): DraftItem? {
         if (blank !in front.text) return null
@@ -186,10 +204,11 @@ private class CardFaces(
             ?.copy(note = note, image = front.image ?: answer.image, histories = card.histories(TrackKind.GAP))
     }
 
-    /** The answer without the explanation, which stands alone, unless there is nothing else to show. */
+    /** The answer without the explanation, which stands alone, unless it is the answer. */
     private fun answerAndNote(frontSide: String): Pair<CardText, String?> {
         val whole = cleanField(answer(frontSide))
-        if (note == null) return whole to null
+        if (note == null || mapping.noteField !in answered) return whole to note
+        if (added().all { it == mapping.noteField }) return whole to null
         val rest = cleanField(answer(frontSide) { if (it == mapping.noteField) null else fields[it] }).text
         return if (rest.isEmpty()) whole to null else whole.copy(text = rest) to note
     }
@@ -243,14 +262,14 @@ internal fun gapCard(
     )
 }
 
-private class ClozeText(
+internal class ClozeText(
     val html: String,
     /** Of the hidden gaps, with their hints. */
     val answers: List<Pair<String, String>>,
 )
 
 /** Hides the gaps with this [number] and fills in the others. All are filled in when it is null. */
-private fun cloze(
+internal fun cloze(
     html: String,
     number: Int?,
 ): ClozeText {
@@ -313,25 +332,32 @@ private fun clozeCard(
     val key = "${note.guid}:${card.ord}"
     val answers = mutableListOf<Pair<String, String>>()
 
+    val asked = mutableSetOf<String>()
+
     fun question(number: Int?) =
         cleanField(
             render(template.question, filled) { filters, name ->
                 when {
-                    // Shown beside the sentence, not as a part of it.
-                    "type" in filters || name == mapping.meaningField -> null
+                    "type" in filters -> null
 
                     "cloze" in filters -> fields[name]?.let { cloze(it, number) }?.also { answers += it.answers }?.html
 
-                    else -> fields[name]
+                    // Shown beside the sentence, not as a part of it.
+                    name == mapping.meaningField -> null
+
+                    else -> fields[name].also { asked += name }
                 }
             },
         )
 
     val sentence = question(card.ord + 1)
     if (answers.isEmpty()) return null
+    val answered = linkedSetOf<String>()
     val rest =
         cleanField(
-            render(template.answer, filled) { filters, name -> if ("cloze" in filters || name == "FrontSide") null else fields[name] },
+            render(template.answer, filled) { filters, name ->
+                if ("cloze" in filters || name == "FrontSide") null else fields[name].also { answered += name }
+            },
         )
     val audio = sentence.audio ?: rest.audio
     val (answer, hint) = answers.singleOrNull() ?: ("" to "")
@@ -347,7 +373,10 @@ private fun clozeCard(
             audio = audio,
         )
     val track = if (gap == null) TrackKind.PLAIN else TrackKind.GAP
-    return item.copy(note = fields.note(mapping), image = sentence.image ?: rest.image, histories = card.histories(track))
+    // Everything else on the answer. A mapping without a note wants none of it.
+    val noteFields = mapping.noteField?.let { note -> (answered - asked + note).filter { it != mapping.meaningField } }.orEmpty()
+    val notes = noteFields.mapNotNull { fields.note(it) }.joinToString("\n").take(MAX_TEXT)
+    return item.copy(note = notes.ifEmpty { null }, image = sentence.image ?: rest.image, histories = card.histories(track))
 }
 
 /** Fills in an Anki template, from the last [ANSWER_LINE] on if it has any. [field] gets the filters and the name of `{{filter:Name}}`; [filled] fields open `{{#Name}}`. */

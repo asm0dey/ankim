@@ -75,7 +75,7 @@ internal fun noteType(
 
 internal fun note(vararg fields: String) = AnkiNote("guid", 5, fields.toList(), listOf(card(0)))
 
-private fun card(
+internal fun card(
     ord: Int,
     vararg reviews: PastReview,
 ) = AnkiCard(ord, 1, reviews.toList(), if (reviews.isEmpty()) null else 1000L + ord)
@@ -204,6 +204,21 @@ class NoteMapperSpec :
                 mapped(reversed, note("<img src=x.jpg>", "mouse")).shouldBeEmpty()
                 mapped(basic, note("die Maus", "")) { copy(isWords = false) }.shouldBeEmpty()
             }
+            test("a card that shows both sides and asks only for extras is left out, unless it has reviews") {
+                val fields = listOf("Verb", "Meaning", "Past", "Why", "Sound", "More")
+
+                fun items(
+                    answer: String,
+                    vararg reviews: PastReview,
+                ) = mapped(
+                    noteType(fields, "{{Verb}} {{Meaning}}" to answer),
+                    note("gehen", "to go", "ging", "strong", "[sound:g.mp3]", "more").copy(cards = listOf(card(0, *reviews))),
+                ) { copy(extraFields = listOf(ExtraField("Past", emptyList(), false, emptyList())), noteField = "Why") }.map { it.kind }
+                val answer = "{{Verb}}<hr>{{Past}}{{Sound}}{{Meaning}}{{Why}}"
+                items(answer) shouldBe listOf(ItemKind.WORD)
+                items(answer, PastReview(3, 0f)) shouldBe listOf(ItemKind.WORD, ItemKind.PLAIN)
+                items("$answer{{More}}") shouldBe listOf(ItemKind.WORD, ItemKind.PLAIN)
+            }
             test("a card that only plays the word asks for its meaning") {
                 val type = noteType(listOf("Word", "Meaning", "Sound"), "Listen: {{Sound}}" to "{{Word}} {{Meaning}}")
                 val note = note("Hund", "dog", "[sound:h.mp3]").copy(cards = listOf(card(0, PastReview(3, 0f))))
@@ -286,6 +301,16 @@ class NoteMapperSpec :
             test("is the back when there is nothing else") {
                 val plain = mapped(basic, note("Why?", "Because.")) { copy(isWords = false, noteField = "Back") }.single()
                 plain.run { back to note } shouldBe ("Because." to null)
+            }
+            withData(
+                "{{FrontSide}}<hr>{{Back}}" to "Why?\nBecause.",
+                "{{FrontSide}}<hr id=answer>Answer: {{Back}}" to "Answer: Because.",
+                "{{Front}}<hr>{{Back}} {{Empty}}{{Sound}}" to "Why?\nBecause.",
+            ) { (answer, back) ->
+                val type = noteType(listOf("Front", "Back", "Empty", "Sound"), "{{Front}}" to answer)
+                val row = note("Why?", "Because.", "", "[sound:b.mp3]")
+                val plain = mapped(type, row) { copy(isWords = false, noteField = "Back") }.single()
+                plain.run { this.back to note } shouldBe (back to null)
             }
             test("doesn't stop a blank from being a gap") {
                 val type = noteType(listOf("Front", "Back", "Why"), "{{Front}}" to "$ANSWER{{Back}}<hr>{{Why}}")
@@ -456,7 +481,7 @@ class NoteMapperSpec :
 
         test("a listening card keeps its recording") {
             val type = noteType(listOf("Front", "Back"), "{{Front}}" to "{{Back}}", "Listen: {{Front}} {{Back}}" to "{{Back}}")
-            val note = note("Hund [sound:h.mp3]", "dog").copy(cards = listOf(card(1)))
+            val note = note("Hund [sound:h.mp3]", "dog").copy(cards = listOf(card(1, PastReview(3, 0f))))
             mapped(type, note).last().audio.shouldNotBeNull() shouldBe "h.mp3"
         }
     })

@@ -4,11 +4,15 @@ import io.github.asm0dey.ankim.data.Extra
 import io.github.asm0dey.ankim.data.ExtraField
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.NoteMapping
+import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.fsrs.PastReview
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.core.spec.style.scopes.FunSpecContainerScope
+import io.kotest.datatest.withData
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
@@ -215,6 +219,29 @@ private val japanese =
     )
 private val japaneseMapping = mapping("Expression", "Meaning", typed("Reading"), example = "Sentence")
 
+/** Sentences, the same in kana, and explanations: nothing here has spaces. */
+private val japaneseSentences =
+    deck(
+        noteType(
+            listOf("Sentence", "Kana", "English", "Grammar"),
+            "{{Sentence}}" to "$ANSWER{{English}}<br>{{Kana}}<br>{{Grammar}}",
+        ),
+        table(
+            """
+            毎朝七時に起きて朝ご飯を食べます。, まいあさしちじにおきてあさごはんをたべます。, I get up at seven and eat breakfast.
+            週末は友達と映画を見に行きました。, しゅうまつはともだちとえいがをみにいきました。, I went to see a film with friends.
+            駅の前に新しい喫茶店ができました。, えきのまえにあたらしいきっさてんができました。, A new café opened by the station.
+            兄は大学で日本の歴史を勉強している。, あにはだいがくでにほんのれきしをべんきょうしている。, My brother studies Japanese history.
+            雨が降っているから傘を持って行こう。, あめがふっているからかさをもっていこう。, It is raining so take an umbrella.
+            この本は難しくて最後まで読めなかった。, このほんはむずかしくてさいごまでよめなかった。, This book was too hard to finish.
+            """,
+        ).mapIndexed { at, row ->
+            val point = listOf("動詞のて形", "目的を表す助詞", "場所を表す助詞", "進行を表す形", "理由を表す接続", "可能を表す形")[at]
+            row + "ここでは${point}が使われていて、日常の会話でも文章でもとてもよく出てくるので、例文と一緒に覚えておくと役に立ちます。"
+        },
+    )
+private val japaneseSentencesMapping = mapping("Sentence", "English", note = "Grammar")
+
 private val twoFields =
     deck(noteType(listOf("Front", "Back"), "{{Front}}" to "$ANSWER{{Back}}"), table("talo, house\nkoira, dog\nkissa, cat"))
 private val twoFieldsMapping = mapping("Front", "Back")
@@ -366,6 +393,9 @@ private suspend fun FunSpecContainerScope.guesses(
     mapping: NoteMapping,
 ) {
     test(name) { deck.guess() shouldBe mapping }
+    test("$name, whatever the order of its notes") {
+        for (seed in 1..3) TestDeck(deck.type, deck.notes.shuffled(Random(seed))).guess() shouldBe mapping
+    }
     test("$name, with fields called A, B, C") { deck.renamed().guess() shouldBe mapping.renamed(deck.type.newNames()) }
 }
 
@@ -388,6 +418,7 @@ class FieldGuessSpec :
             guesses("a Spanish deck", spanish, spanishMapping)
             guesses("a Russian deck", russian, russianMapping)
             guesses("a Japanese deck", japanese, japaneseMapping)
+            guesses("Japanese sentences", japaneseSentences, japaneseSentencesMapping)
             guesses("a deck with two fields", twoFields, twoFieldsMapping)
             val forms = arrayOf(typed("Past"), choice("Helper", "hat", "ist"), typed("Participle"))
             guesses("irregular verbs", verbs, mapping("Infinitive", "Meaning", *forms, audio = "AudioInf"))
@@ -413,6 +444,7 @@ class FieldGuessSpec :
             spanish.items().first().run { front to back } shouldBe ("el amigo|amiga" to "friend")
             russian.items().first().run { front to extras } shouldBe ("соба́ка" to listOf(Extra("Gender", "f", listOf("f", "n", "m"))))
             japanese.items().first().extras shouldBe listOf(Extra("Reading", "たべる", emptyList()))
+            verbs.items().map { it.kind } shouldBe verbs.notes.map { ItemKind.WORD }
             clozes.items().map { it.kind }.toSet() shouldBe setOf(ItemKind.GAP)
             for (deck in listOf(toSentence, listening, toMeaning)) {
                 deck.items().map { Triple(it.kind, it.front, it.back) } shouldBe
@@ -427,6 +459,29 @@ class FieldGuessSpec :
                 val type = noteType(listOf("A", "B", "C"), "{{C}}" to "{{FrontSide}} {{B}} {{A}}")
                 val rows = sequenceOf(note("note one", "dog", "perro"), note("note two", "cat", "gato"))
                 guessMapping(type, rows).run { wordField to meaningField } shouldBe ("C" to "B")
+            }
+            test("a recording on the answer makes its only text the word") {
+                fun guess(
+                    question: String,
+                    answer: String,
+                    rows: String,
+                ): Pair<String, String?> {
+                    val type = noteType(listOf("A", "B", "C", "Sound"), question to answer)
+                    val notes = table(rows).map { (a, b, c) -> note(a, b, c, "[sound:$a.mp3]") }
+                    return guessMapping(type, notes.asSequence()).run { wordField to meaningField }
+                }
+                val nouns =
+                    "Abend, evening, Abende\nLampe, lamp, Lampen\nTür, door, Türen\nKampf, fight, Kämpfe\n" +
+                        "müde, tired, \nleise, quiet, \ngern, gladly, "
+                guess("{{A}}", "{{B}}<br>{{C}}<br>{{Sound}}", nouns) shouldBe ("A" to "B")
+                guess("{{A}}", "{{B}}<br>{{C}}<br>{{Sound}}", nouns.lines().take(4).joinToString("\n")) shouldBe ("A" to "B")
+                val readings = "犬, dog, いぬ\n山, mountain, やま\n水, water, みず"
+                guess("{{A}}", "{{B}}<br>{{C}}<br>{{Sound}}", readings) shouldBe ("A" to "B")
+                guess("{{B}}", "{{A}}<br>{{Sound}}", nouns) shouldBe ("A" to "B")
+                val examples =
+                    "Hund, dog, Der Hund bellt sehr laut.\nTür, door, Bitte mach die Tür zu.\n" +
+                        "Brot, bread, Wir kaufen heute Brot im Laden."
+                guess("{{B}}", "{{A}}<br>{{C}}<br>{{Sound}}", examples) shouldBe ("A" to "B")
             }
             test("a number, a comment, a link or a hidden field is neither") {
                 val type =
@@ -469,6 +524,15 @@ class FieldGuessSpec :
                 val rows = (0 until 60).asSequence().map { note(name(it), listOf("der", "die", "das")[it % 3]) }
                 guessMapping(twoFields.type, rows).run { Triple(isWords, wordField, meaningField) } shouldBe Triple(false, "Front", null)
             }
+            test("pairs of sentences are words in scripts without spaces too") {
+                val type = noteType(listOf("English", "Sentence"), "{{English}}" to "{{Sentence}}")
+                guessMapping(type, japaneseSentences.notes.asSequence().map { note(it.fields[2], it.fields[0]) }) shouldBe
+                    mapping("English", "Sentence")
+            }
+            test("rare letters are letters") {
+                val rows = sequenceOf(note("𠮟る", "to scold"), note("𩸽", "𐐷𐐲"), note("𐌲𐌿𐌸", "god"))
+                guessMapping(twoFields.type, rows) shouldBe twoFieldsMapping
+            }
             test("sums, questions and cloze notes are not words, sentence pairs are") {
                 fun isWords(
                     front: String,
@@ -509,6 +573,48 @@ class FieldGuessSpec :
                 options { if (it < 20) name(it % 4) else "" }.single().size shouldBe 4
                 options { if (it < 19) name(it % 3) else "" }.shouldBeEmpty()
                 options { if (it < 24) name(it % 5) else "" }.shouldBeEmpty()
+            }
+            withData(
+                nameFn = { it.first },
+                "a remark" to { at: Int -> if (at == 7) "der (in Austria also das)" else null },
+                "a long value" to { at: Int -> if (at == 7) "x".repeat(120) else null },
+                "ten typos" to { at: Int -> if (at % 300 == 7) "typo${name(at)}" else null },
+            ) { (_, odd) ->
+                val type = noteType(listOf("A", "B", "C", "D"), "{{C}} {{A}}" to "{{B}} {{D}}")
+                val rows =
+                    (0 until 3000).map { at ->
+                        val article =
+                            odd(at) ?: if (at % 6 < 3) {
+                                "die"
+                            } else if (at % 6 < 5) {
+                                "der"
+                            } else {
+                                "das"
+                            }
+                        note(name(at), "the ${other(at)}", article, "a rule about nouns, number ${at / 100}")
+                    }
+                val mapping = guessMapping(type, rows.asSequence())
+                mapping shouldBe mapping("A", "B", choice("C", "die", "der", "das", beforeWord = true), note = "D")
+                val word = mapNote(rows[7], type, mapping).single()
+                word.front shouldBe "${odd(7)} ${name(7)}"
+                word.extras.shouldBeEmpty()
+            }
+            test("keeps a rare option of a small deck") {
+                options {
+                    if (it < 12) {
+                        "f"
+                    } else if (it < 20) {
+                        "m"
+                    } else if (it < 23) {
+                        "n"
+                    } else {
+                        ""
+                    }
+                }.single() shouldBe listOf("f", "m", "n")
+            }
+            test("puts options used equally often in the order of the alphabet") {
+                options { listOf("m", "f", "n")[it % 3] }.single() shouldBe listOf("m", "f", "n")
+                options { if (it == 0) "" else listOf("m", "f", "n")[it % 3] }.single() shouldBe listOf("f", "m", "n")
             }
             test("has something to choose from") {
                 options { "y" }.shouldBeEmpty()
@@ -612,6 +718,43 @@ class FieldGuessSpec :
                     mapping("B", null, isWords = false, note = "A", audio = "C")
                 guessMapping(cloze, sequenceOf(note("", "a {{c1::b}}", "[sound:b.mp3]"))).noteField shouldBe "A"
             }
+            test("is never a field with gaps") {
+                val type =
+                    noteType(
+                        listOf("T1", "T2", "Extra"),
+                        "{{cloze:T1}}<br>{{cloze:T2}}" to "{{cloze:T1}}<br>{{cloze:T2}}<br>{{Extra}}",
+                        isCloze = true,
+                    )
+                val row =
+                    note(
+                        "Ich {{c1::sehe}} dich.",
+                        "Du {{c2::siehst::sehen}} mich.",
+                        "seeing",
+                    ).copy(cards = listOf(card(0), card(1, PastReview(3, 0f))))
+                val mapping = guessMapping(type, sequenceOf(row))
+                mapping shouldBe mapping("T1", null, isWords = false, note = "Extra")
+                val (first, second) = mapNote(row, type, mapping)
+                first.gap?.sentence shouldBe "Ich […] dich.\nDu siehst mich."
+                second.gap?.sentence shouldBe "Ich sehe dich.\nDu […] mich."
+                second.histories.keys shouldBe setOf(TrackKind.GAP)
+                listOf(first, second).map { it.note } shouldBe listOf("seeing", "seeing")
+            }
+            test("of a cloze type gets all that is left, and the meaning is not the solution") {
+                val type =
+                    noteType(
+                        listOf("Text", "Source", "Full", "English", "Why"),
+                        "{{cloze:Text}}" to "{{cloze:Text}}<hr>{{Full}}<br>{{English}}<br>{{Why}}<br>{{Source}}",
+                        isCloze = true,
+                    )
+                val rows =
+                    listOf(
+                        note("{{c1::Wir}} gehen heim.", "book one", "Wir gehen heim.", "The group walks home.", "a pronoun"),
+                        note("{{c1::Sie}} singt gern.", "book two", "Sie singt gern.", "Her hobby is music.", "another pronoun"),
+                    )
+                val mapping = guessMapping(type, rows.asSequence())
+                mapping.run { wordField to meaningField } shouldBe ("Text" to "English")
+                mapNote(rows[0], type, mapping).single().note shouldBe "Wir gehen heim.\na pronoun\nbook one"
+            }
         }
 
         context("example, sound and picture") {
@@ -627,6 +770,28 @@ class FieldGuessSpec :
             test("a text with a recording in it is still a text") {
                 guessMapping(twoFields.type, sequenceOf(note("perro[sound:p.mp3]", "dog<img src=d.jpg>"))) shouldBe twoFieldsMapping
             }
+        }
+
+        test("a deck of two sorts of notes in turn is judged by both") {
+            val rows = (0 until 4000).map { if (it % 4 == 0) note(name(it), other(it)) else note("$it", "${it * 2}") }
+            guessMapping(twoFields.type, rows.asSequence()).isWords shouldBe false
+            val more = (0 until 4000).map { if (it % 4 != 0) note(name(it), other(it)) else note("$it", "${it * 2}") }
+            guessMapping(twoFields.type, more.asSequence()).isWords shouldBe true
+        }
+
+        test("a large deck gives the same guess in any order, and one busy field doesn't cost the others") {
+            val type = noteType(listOf("A", "B", "C", "D") + List(36) { "F$it" }, "{{D}} {{A}}" to "{{B}} {{C}}")
+
+            fun word(number: Int) = number.toString(26).map { 'a' + it.digitToInt(26) }.joinToString("")
+            val rows =
+                (0 until 30_000).map { at ->
+                    val plural = if (at % 10 == 0) "none" else "${word(at)}en"
+                    note(word(at), "the ${other(at)}", plural, listOf("un", "une")[at % 2], *Array(36) { "f$it ${other(at)}" })
+                }
+            val guess = guessMapping(type, rows.asSequence())
+            guess.extraFields.take(2) shouldBe listOf(choice("D", "un", "une", beforeWord = true), typed("C", "none"))
+            guessMapping(type, rows.shuffled(Random(1)).asSequence()) shouldBe guess
+            guessMapping(type, rows.asReversed().asSequence()) shouldBe guess
         }
 
         test("20,000 notes with large and hostile fields fit into little memory") {
