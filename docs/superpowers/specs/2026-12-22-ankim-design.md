@@ -83,7 +83,7 @@ An imported note becomes one **word**, or one or more **gap cards** or **plain c
 - "New" lasts until the track's stability passes 3 days. "Learning" and "Strong" also go by stability. Here and below, "days of stability" means the interval at which FSRS expects 90% recall.
 - An exercise grades only the track it belongs to.
 - **Unlocking:** Recall opens when Understand reaches 3 days of stability. Grammar tracks open when it reaches 7. At most one new track per word starts per day, because in FSRS-7 a single right answer is already worth about 5 days.
-- **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. Grammar takes at most a third of it. Installing a later stage or importing a deck with history therefore never causes a flood.
+- **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. Grammar takes at most a third of it, and Recall and new words share the rest equally, so words are learned well enough to produce, not only to recognise. Installing a later stage or importing a deck with history therefore never causes a flood.
 - **Plain cards** have one track and appear as flip cards.
 - **Gap cards** are the main way to learn grammar (decided): a full phrase with something missing, and the user puts in the right word in the right form. They come from Anki cloze notes, from `[gaps]` in Markdown files, and from ordinary cards with a blank such as `___` in the question. The gap shows the deck's hint if it has one, usually the base form: *Ich helfe [… der] Mann* wants *dem*. The answer must be exact. Typing the base form gets "Right word, wrong form". Afterwards the whole correct sentence is shown and read aloud, with the note's extra text as the reason. Gaps longer than 3 words, or several gaps hidden at once, are flip cards (call).
 - **Sentence gaps (decided):** a word whose card has an example sentence also gets a Gap track, made from that sentence by comparing letters only. If the deck shows a choice value before the word (*der Partner*), the gap is the short word in front of it that starts with the same letter (*Ich sehe [… der] Kampf*: *den*), also when it hasn't changed. Otherwise it is the word itself, when it appears in a changed form (*leise*: *mit leiser Stimme*). The translation is shown with the question. A sentence without exactly one match makes no gap.
@@ -103,7 +103,7 @@ Exercises get harder as a track gets stronger, as in the table above.
 
 Decided: flipping must always be available. Same due cards as Practice, shown front then back. "Forgot" (or swipe left) is Again; "Knew it" (or swipe right) is Good. The user can switch between Practice and Flip mid-session. A Flip session counts fully for the day.
 
-Flip covers every track except case in a sentence, as simple question-and-answer cards. Understand shows the word first; Recall shows the meaning first. Sentence tracks wait for the next Practice session and never count as overdue, so someone who only flips is never penalised (call).
+Flip covers every track as simple question-and-answer cards; a gap card shows the whole sentence on its back. Understand shows the word first; Recall shows the meaning first. Nothing waits for Practice, so someone who only flips is never penalised (call).
 
 ### Sessions and the daily load
 
