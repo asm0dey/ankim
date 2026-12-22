@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** The argument of the route, and what is saved when the user changes to the other mode. */
 const val MODE = "mode"
@@ -53,6 +55,8 @@ sealed interface SessionUi {
         val canKnow: Boolean,
         /** Whether there is a sound for it. It can give the answer away. */
         val canSay: Boolean,
+        /** Only for after the answer, because it can give that away. */
+        val picture: ImageBitmap?,
         /** Tells apart the questions of a session, also when the same one comes back. */
         val number: Int = 0,
         /** What just happened to the question before. */
@@ -81,6 +85,7 @@ class SessionViewModel(
     private val runner: SessionRunner,
     private val dao: AnkimDao,
     private val voice: Voice,
+    private val mediaDir: File,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
     var ui by mutableStateOf<SessionUi>(SessionUi.Loading)
@@ -266,6 +271,7 @@ class SessionViewModel(
         val item = checkNotNull(state.item)
         val track = checkNotNull(state.track)
         val canSay = voice.canSay(item, track.language, isSentence = track.track.kind == TrackKind.GAP)
-        return SessionUi.Question(exercise, item, track, state.done, state.total, state.canKnow, canSay)
+        val picture = item.image?.let { readPicture(mediaDir, it) }
+        return SessionUi.Question(exercise, item, track, state.done, state.total, state.canKnow, canSay, picture)
     }
 }

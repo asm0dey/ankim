@@ -282,26 +282,30 @@ private fun Middle(
     val isHidden = question.saysFirst && !isQuiet && !question.isAnswered
     val isAsking = !question.isAnswered && !question.isFlipped
     val title = title(question, isHidden)
-    Column(
+    val picture = question.picture.takeIf { question.isAnswered }
+    AbovePicture(
+        picture,
         modifier
             .semantics { paneTitle = title }
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                title,
-                // As high as the button beside it, so that nothing jumps when that goes away.
-                Modifier.heightIn(min = 48.dp).wrapContentHeight().semantics { heading() },
-                color = MaterialTheme.colorScheme.onBackground,
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            if (question.canKnow && isAsking) QuietButton(stringResource(R.string.i_know_this), onKnow)
+        // After the answer a picture needs the room more.
+        if (picture == null) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title,
+                    // As high as the button beside it, so that nothing jumps when that goes away.
+                    Modifier.heightIn(min = 48.dp).wrapContentHeight().semantics { heading() },
+                    color = MaterialTheme.colorScheme.onBackground,
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                if (question.canKnow && isAsking) QuietButton(stringResource(R.string.i_know_this), onKnow)
+            }
         }
         when (exercise) {
             is Exercise.Pick -> {

@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -283,6 +284,15 @@ internal fun FlipCard(
             }
             if (gap != null) gap.meaning?.let { Below(it) }
             if (kind == TrackKind.FIELD) Below(question.item.back)
+            if (question.isFlipped && question.picture != null) {
+                // Leaves room for the texts and the buttons.
+                val highest =
+                    with(LocalDensity.current) {
+                        LocalWindowInfo.current.containerSize.height
+                            .toDp()
+                    } * 0.22f
+                Picture(question.picture, Modifier.heightIn(max = highest))
+            }
         }
     }
     if (question.isFlipped && question.canSay) QuietButton(stringResource(R.string.listen), onListen, Modifier.fillMaxWidth())

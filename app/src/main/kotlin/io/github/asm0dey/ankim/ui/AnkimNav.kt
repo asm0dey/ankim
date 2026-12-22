@@ -65,7 +65,7 @@ fun AnkimNav(app: AppContainer) {
             }
         }
         composable(SESSION) { entry ->
-            val model = viewModel { SessionViewModel(app.runner, app.db.dao(), app.voice, createSavedStateHandle()) }
+            val model = viewModel { SessionViewModel(app.runner, app.db.dao(), app.voice, app.mediaDir, createSavedStateHandle()) }
             SessionScreen(
                 model,
                 onLeave = { entry.ifInFront(::home) },

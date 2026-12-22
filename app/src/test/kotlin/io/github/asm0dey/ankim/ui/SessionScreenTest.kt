@@ -1,6 +1,7 @@
 package io.github.asm0dey.ankim.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
@@ -23,15 +25,18 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -40,6 +45,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -64,8 +71,10 @@ import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.floats.shouldBeGreaterThan
 import io.kotest.matchers.floats.shouldBeLessThan
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -78,10 +87,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowTextToSpeech
+import java.io.File
 import java.time.Duration
 import java.util.Locale
+import android.graphics.Color as AndroidColor
 
 private val articles = Extra("Artikel", "der", listOf("der", "die", "das"))
 
@@ -123,7 +135,7 @@ class SessionScreenTest {
     private val spoken get() = phoneVoice().spokenTextList
 
     private fun newModel(mode: Mode) =
-        SessionViewModel(study.runner(voice::canSpeak), study.dao, voice, SavedStateHandle(mapOf("mode" to mode.name)))
+        SessionViewModel(study.runner(voice::canSpeak), study.dao, voice, media.root, SavedStateHandle(mapOf("mode" to mode.name)))
 
     @Composable
     private fun Screen() {
@@ -181,6 +193,7 @@ class SessionScreenTest {
         extras: List<Extra> = emptyList(),
         note: String? = null,
         gap: Gap? = null,
+        image: String? = null,
     ) = add(
         Item(
             sourceKey = "$kind/$front/$back",
@@ -192,6 +205,7 @@ class SessionScreenTest {
             extras = extras,
             note = note,
             gap = gap,
+            image = image,
         ),
         tracks,
     )
@@ -202,15 +216,18 @@ class SessionScreenTest {
         days: Float = 5f,
     ) = Track(kind = kind, memory = Memory(days, 5f, days), s90 = days, lastReviewAt = 0, dueAt = 1, queuedAt = 0, startedAt = 0)
 
-    private suspend fun StudyFixture.dog(note: String? = null) =
-        item(
-            ItemKind.WORD,
-            "der Hund",
-            "dog",
-            listOf(Track(kind = TrackKind.FIELD, field = "Artikel", queuedAt = 0)),
-            extras = listOf(articles),
-            note = note,
-        )
+    private suspend fun StudyFixture.dog(
+        note: String? = null,
+        image: String? = null,
+    ) = item(
+        ItemKind.WORD,
+        "der Hund",
+        "dog",
+        listOf(Track(kind = TrackKind.FIELD, field = "Artikel", queuedAt = 0)),
+        extras = listOf(articles),
+        note = note,
+        image = image,
+    )
 
     private val fight = Gap("Ich sehe […] Kampf.", "den", "der", "I see the fight.", null)
 
@@ -837,5 +854,147 @@ class SessionScreenTest {
             phone.lifecycle.currentState = Lifecycle.State.CREATED
         }
         until { spoken.isNotEmpty() && phoneVoice().isStopped }
+    }
+
+    /** A magenta picture, a colour that nothing else has. */
+    private fun picture(
+        width: Int,
+        height: Int,
+        name: String = "picture",
+    ): String {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.MAGENTA) }
+        File(media.root, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return name
+    }
+
+    /** Where the picture is on the screen, or null. */
+    private fun shown(): IntRect? {
+        compose.waitForIdle()
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val columns = (0 until pixels.width).filter { x -> (0 until pixels.height).any { pixels[x, it] == Color.Magenta } }
+        val rows = (0 until pixels.height).filter { y -> (0 until pixels.width).any { pixels[it, y] == Color.Magenta } }
+        return if (rows.isEmpty()) null else IntRect(columns.first(), rows.first(), columns.last() + 1, rows.last() + 1)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a picture is shown after the answer, whole, and as large as there is room`() {
+        data { dog(image = picture(400, 600)) }
+        start()
+        await("die")
+        shown() shouldBe null
+        tap("die")
+        await("You'll see it again in a moment.")
+        val area = shown().shouldNotBeNull()
+        area.height shouldBeGreaterThan 120
+        (area.width / area.height.toFloat()) shouldBe (2 / 3f plusOrMinus 0.03f)
+        area.bottom.toFloat() shouldBeLessThan
+            compose
+                .onNodeWithText("Not quite. It's \"der\".")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        for (text in listOf("Not quite. It's \"der\".", "der Hund", "Continue")) compose.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a picture is whole even with the longest verdict`() {
+        val gap = Gap("Ich trinke aus […] Tasse.", "der", "die", "I drink from the cup.", null)
+        data {
+            val track = Track(kind = TrackKind.GAP, queuedAt = 0)
+            item(ItemKind.WORD, "die Tasse", "cup", listOf(track), gap = gap, note = "A rule", image = picture(400, 600))
+        }
+        start()
+        type("die")
+        tap("Check")
+        await("Right word, wrong form")
+        val area = shown().shouldNotBeNull()
+        (area.width / area.height.toFloat()) shouldBe (2 / 3f plusOrMinus 0.03f)
+        compose.onNodeWithText("Not quite. It's \"der\".").assertIsDisplayed()
+        compose.onNodeWithText("This exercise is wrong").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a small picture isn't blown up`() {
+        data { dog(image = picture(40, 60)) }
+        start()
+        tap("der")
+        await("Right!")
+        shown()?.size shouldBe IntSize(40, 60)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a picture is on the back of a card`() {
+        data { item(ItemKind.WORD, "Katze", "cat", listOf(Track(kind = TrackKind.UNDERSTAND, queuedAt = 0)), image = picture(400, 600)) }
+        start(Mode.FLIP)
+        await("Katze")
+        shown() shouldBe null
+        tap("Katze")
+        await("cat")
+        val area = shown().shouldNotBeNull()
+        (area.width / area.height.toFloat()) shouldBe (2 / 3f plusOrMinus 0.03f)
+        compose.onNodeWithText("Knew it").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a picture doesn't give away what is heard`() {
+        data {
+            val deck = deck("German", "de")
+            item(ItemKind.WORD, "Katze", "cat", listOf(known(TrackKind.UNDERSTAND)), deck, image = picture(400, 600))
+            for ((front, back) in listOf("Hund" to "dog", "Maus" to "mouse", "Pferd" to "horse")) {
+                item(ItemKind.WORD, front, back, listOf(Track(kind = TrackKind.UNDERSTAND)), deck)
+            }
+        }
+        start()
+        await("What do you hear?")
+        shown() shouldBe null
+        tap("Can't listen now")
+        await("Pick the meaning")
+        shown() shouldBe null
+        tap("cat")
+        await("Right!")
+        shown().shouldNotBeNull()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a picture that is missing, broken or somewhere else isn't shown, and leaves no hole`() {
+        File(media.root, "broken").writeText("no picture")
+        picture(400, 600, "../outside")
+        compose.setContent { Screen() }
+        val places =
+            listOf(null, "gone", "broken", "../outside").map { image ->
+                val deck =
+                    data {
+                        deck("German", "de").also {
+                            item(ItemKind.WORD, "Katze", "cat", listOf(Track(kind = TrackKind.UNDERSTAND, queuedAt = 0)), it, image = image)
+                        }
+                    }
+                model = newModel(Mode.FLIP)
+                tap("Katze")
+                await("cat")
+                shown() shouldBe null
+                data { dao.deleteDeck(deck) }
+                compose.onNodeWithText("cat", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            }
+        places.distinct() shouldHaveSize 1
+        File(media.root, "../outside").delete()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on a small screen with large letters a picture doesn't push the button away`() {
+        data { dog(image = picture(400, 600)) }
+        start()
+        await("Pick the Artikel")
+        compose.onNodeWithText("die").performScrollTo()
+        tap("die")
+        await("Continue")
+        compose.onNodeWithText("Continue").assertIsDisplayed()
+        compose.onNodeWithText("Not quite. It's \"der\".").assertIsDisplayed()
     }
 }
