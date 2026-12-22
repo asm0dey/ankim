@@ -2,7 +2,6 @@ package io.github.asm0dey.ankim.data
 
 import androidx.room.Dao
 import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
@@ -82,6 +81,9 @@ abstract class AnkimDao {
         after: Long,
     ): List<ItemText>
 
+    @Query("SELECT id, front, back FROM Item WHERE id IN (:ids)")
+    abstract suspend fun texts(ids: List<Long>): List<ItemText>
+
     /** -1 for a deck without items. */
     @Query("SELECT coalesce(max(position), -1) FROM Item WHERE deckId = :deckId")
     abstract suspend fun lastPosition(deckId: Long): Int
@@ -96,9 +98,12 @@ abstract class AnkimDao {
     @Insert
     abstract suspend fun insertItems(items: List<Item>): List<Long>
 
-    /** Those that are already known stay as they are. */
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    abstract suspend fun insertMergedNotes(notes: List<MergedNote>)
+    @Upsert
+    abstract suspend fun saveMergedNotes(notes: List<MergedNote>)
+
+    /** For notes that have become items of their own. */
+    @Query("DELETE FROM MergedNote WHERE sourceKey IN (SELECT sourceKey FROM Item)")
+    abstract suspend fun deleteSeparatedNotes()
 
     @Update
     abstract suspend fun updateItems(items: List<Item>)

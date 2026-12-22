@@ -79,6 +79,10 @@ class DeckImporter(
     /**
      * Notes of a type without a mapping are skipped. Throws [BadDeckFile] when something is wrong with the file, and
      * [NotEnoughSpace] when the phone is full.
+     *
+     * [onProgress] gets rising values up to 1. It is called on a background thread, near the end on the one that holds the
+     * database, so it must return quickly and must not wait for the database. Only the last call, with 1, comes after
+     * everything is saved, in the caller's context.
      */
     suspend fun import(
         pkg: AnkiPackage,
@@ -166,7 +170,7 @@ private class Draft(
 private class Entry(
     val key: String,
     val place: Place,
-    /** A hash of both sides of a word, null for anything else. */
+    /** The [textHash] of a word, null for anything else. */
     val text: String?,
 )
 
@@ -191,6 +195,10 @@ private class Ready(
     /** With the names of the media in the deck file. */
     val item: Item,
     val histories: Map<TrackKind, DraftHistory>,
+    /** Which media the notes name, but the deck file lacks. Decks can be exported without media. */
+    val lacksAudio: Boolean,
+    val lacksImage: Boolean,
+    val lacksGapAudio: Boolean,
 )
 
 /** Reads the notes three times, so that only what is written at the moment has to be in memory. */
@@ -209,6 +217,7 @@ private class ImportRun(
     private val entries = ArrayList<Entry>()
     private val gaps = decks.map { SentenceGaps() }
     private val alphabets = HashMap<Place, Alphabet>()
+    private var merged: Map<String, MergedNote> = emptyMap()
     private var added = 0
     private var updated = 0
     private var skipped = 0
@@ -258,8 +267,20 @@ private class ImportRun(
     /** The group of each entry. */
     private suspend fun findGroups(): List<Group> {
         val sources = dao.itemKeys().associateTo(HashMap()) { it.sourceKey to it.id }
-        val merged = dao.mergedNotes().associateTo(HashMap()) { it.sourceKey to it.itemId }
-        val ids = entries.map { sources[it.key] ?: merged[it.key] }
+        merged = dao.mergedNotes().associateByTo(HashMap()) { it.sourceKey }
+        val texts = HashMap<Long, Texts>()
+        val mergedIds = entries.mapNotNullTo(HashSet()) { merged[it.key]?.itemId }
+        for (ids in mergedIds.chunked(BATCH_ITEMS)) {
+            for (item in dao.texts(ids)) texts[item.id] = textHash(item.front, item.back).let { Texts(it, it) }
+        }
+        for (entry in entries) {
+            val id = sources[entry.key] ?: continue
+            if (entry.text != null) texts.computeIfPresent(id) { _, known -> known.copy(new = entry.text) }
+        }
+        val ids =
+            entries.map { entry ->
+                sources[entry.key] ?: merged[entry.key]?.takeIf { texts[it.itemId]?.include(entry.text, it.text) == true }?.itemId
+            }
 
         val byText = HashMap<Pair<Int, String>, Long>()
         entries.forEachIndexed { at, entry ->
@@ -302,7 +323,7 @@ private class ImportRun(
             group.entries.sortWith(order)
             group.hasSource = group.itemId == null || entries[group.entries.first()].key in sources
         }
-        for ((key, id) in merged) if (key !in byKey) byId[id]?.lacksNotes = true
+        for (note in merged.values) if (note.sourceKey !in byKey) byId[note.itemId]?.lacksNotes = true
         return groups
     }
 
@@ -343,14 +364,27 @@ private class ImportRun(
         drafts: List<DraftItem>,
     ): Ready {
         val deck = entries[group.entries.first()].place.deck
+        val items = drafts.map { it.toItem(deck) }
+
+        fun lacks(name: (Item) -> String?) = items.firstNotNullOfOrNull(name)?.let(media::exists) == false
         return Ready(
             group,
-            drafts.map { it.toItem(deck) }.reduce(Item::filledFrom),
+            items.map { it.withoutMissingMedia() }.reduce(Item::filledFrom),
             TrackKind.entries
                 .mapNotNull { kind -> drafts.mapNotNull { it.histories[kind] }.maxByOrNull { it.reviews.size }?.let { kind to it } }
                 .toMap(),
+            lacksAudio = lacks { it.audio },
+            lacksImage = lacks { it.image },
+            lacksGapAudio = items.firstNotNullOfOrNull { it.gap }?.audio?.let(media::exists) == false,
         )
     }
+
+    private fun Item.withoutMissingMedia() =
+        copy(
+            audio = audio?.takeIf(media::exists),
+            image = image?.takeIf(media::exists),
+            gap = gap?.let { it.copy(audio = it.audio?.takeIf(media::exists)) },
+        )
 
     private fun DraftItem.toItem(deck: Int) =
         Item(
@@ -360,20 +394,11 @@ private class ImportRun(
             position = 0,
             front = front,
             back = back,
-            audio = audio?.takeIf(media::exists),
-            image = image?.takeIf(media::exists),
+            audio = audio,
+            image = image,
             extras = extras,
             note = note,
-            gap =
-                (
-                    gap ?: if (kind ==
-                        ItemKind.WORD
-                    ) {
-                        gaps[deck].gap(this)
-                    } else {
-                        null
-                    }
-                )?.let { it.copy(audio = it.audio?.takeIf(media::exists)) },
+            gap = if (kind == ItemKind.WORD) gaps[deck].gap(this) else gap,
         )
 
     private suspend fun write() {
@@ -393,6 +418,7 @@ private class ImportRun(
             }
         }
         writeBatch(batch, deckIds)
+        dao.deleteSeparatedNotes()
         check()
         media.putInPlace()
         check()
@@ -456,7 +482,8 @@ private class ImportRun(
                     }
 
                     else -> {
-                        (if (group.lacksNotes) fresh.filledFrom(old) else fresh)
+                        fresh
+                            .keeping(old, ready)
                             .copy(id = old.id, sourceKey = old.sourceKey, deckId = old.deckId, position = old.position)
                     }
                 }
@@ -466,34 +493,59 @@ private class ImportRun(
         dao.updateItems(items.filter { it.id != 0L && it != known[it.id] })
 
         val newTracks = mutableListOf<Track>()
-        val seededTracks = mutableListOf<Track>()
+        val changedTracks = mutableListOf<Track>()
         val mergedNotes = mutableListOf<MergedNote>()
         for ((ready, item) in batch.zip(items)) {
             val isNew = item.id == 0L
             val id = if (isNew) newIds.next() else item.id
-            val tracks = knownTracks[id].orEmpty()
+            val oldTracks = knownTracks[id].orEmpty()
+            val tracks = oldTracks.map { it.following(known[id], item, oldTracks) }
             val missing = item.tracks().filter { track -> tracks.none { it.kind == track.kind && it.field == track.field } }
             newTracks += missing.map { it.copy(itemId = id).seeded(ready.histories[it.kind]) }
             // The deck may have been imported without its history before. Whatever was studied here stays.
-            val seeded =
-                tracks.filter { it.memory == null && it.startedAt == null && it.kind in ready.histories }.map {
-                    it.seeded(
-                        ready.histories[it.kind],
-                    )
-                }
-            seededTracks += seeded
-            mergedNotes +=
-                ready.group.entries
-                    .map { MergedNote(entries[it].key, id) }
-                    .filter { it.sourceKey != item.sourceKey }
+            val seeded = tracks.map { if (it.memory == null && it.startedAt == null) it.seeded(ready.histories[it.kind]) else it }
+            val changed = seeded - oldTracks.toSet()
+            changedTracks += changed
+            for (entry in ready.group.entries.map(entries::get)) {
+                if (entry.key == item.sourceKey || entry.text == null) continue
+                mergedNotes += MergedNote(entry.key, id, entry.text).takeIf { it != merged[entry.key] } ?: continue
+            }
             when {
                 isNew -> added++
-                item != known[id] || missing.isNotEmpty() || seeded.isNotEmpty() -> updated++
+                item != known[id] || missing.isNotEmpty() || changed.isNotEmpty() -> updated++
             }
         }
         dao.insertTracks(newTracks)
-        dao.updateTracks(seededTracks)
-        dao.insertMergedNotes(mergedNotes.distinct())
+        dao.updateTracks(changedTracks)
+        dao.saveMergedNotes(mergedNotes.distinctBy { it.sourceKey })
+    }
+
+    /** With what [old] has and the deck file or the chosen part of it only lacks. */
+    private fun Item.keeping(
+        old: Item,
+        ready: Ready,
+    ): Item {
+        val oldGapAudio = old.gap?.audio ?: old.audio.takeIf { kind == ItemKind.GAP }
+        val item =
+            copy(
+                audio = if (ready.lacksAudio) old.audio ?: audio else audio,
+                image = if (ready.lacksImage) old.image ?: image else image,
+                gap = if (ready.lacksGapAudio) gap?.copy(audio = oldGapAudio ?: gap.audio) else gap,
+            )
+        if (front != old.front || kind != ItemKind.WORD) return item
+        // A part of a deck teaches less about its sentences.
+        return if (ready.group.lacksNotes) item.filledFrom(old) else item.copy(gap = item.gap ?: old.gap)
+    }
+
+    /** The only track of a card goes with it when a changed answer makes a gap card a plain one, or the other way round. */
+    private fun Track.following(
+        old: Item?,
+        new: Item,
+        all: List<Track>,
+    ): Track {
+        if (old == null || old.kind == new.kind || old.kind == ItemKind.WORD || new.kind == ItemKind.WORD) return this
+        val target = if (new.kind == ItemKind.GAP) TrackKind.GAP else TrackKind.PLAIN
+        return if (all.any { it.kind == target }) this else copy(kind = target)
     }
 
     /** The tracks that [Item] should have, as new ones. */
@@ -516,8 +568,17 @@ private class ImportRun(
 
     private fun Track.seeded(history: DraftHistory?): Track {
         if (history == null) return this
-        // Clocks can be wrong: reviews never go back in time, and none is in the future.
-        val reviews = history.reviews.map { it.copy(daysSincePrevious = it.daysSincePrevious.coerceAtLeast(0f)) }
+        // Clocks can be wrong: reviews never go back in time, and those from the future count as from now.
+        var future = (history.lastReviewAt.toDouble() - now) / MILLIS_PER_DAY
+        val reviews =
+            history.reviews
+                .asReversed()
+                .map { review ->
+                    val days = review.daysSincePrevious.coerceAtLeast(0f)
+                    val cut = future.coerceIn(0.0, days.toDouble())
+                    future -= cut
+                    review.copy(daysSincePrevious = (days - cut).toFloat())
+                }.asReversed()
         val last = history.lastReviewAt.coerceAtMost(now)
         val result = fsrs.replay(reviews)
         if (!(result.s90.isFinite() && result.intervalDays.isFinite() && result.memory.stability.isFinite())) throw BadDeckFile(DAMAGED)
@@ -526,6 +587,7 @@ private class ImportRun(
             s90 = result.s90,
             lastReviewAt = last,
             dueAt = last + (result.intervalDays * MILLIS_PER_DAY).toLong(),
+            imported = true,
             startedAt = last - (reviews.sumOf { it.daysSincePrevious.toDouble() } * MILLIS_PER_DAY).toLong(),
         )
     }
@@ -544,10 +606,37 @@ private fun Item.filledFrom(other: Item) =
 private fun DraftItem.length() =
     front.length + back.length + (example?.length ?: 0) + (note?.length ?: 0) + extras.sumOf { it.value.length }
 
+/** The [textHash] of an item before and after the import. */
+private data class Texts(
+    val old: String,
+    val new: String,
+) {
+    /**
+     * Whether a merged note with this [text] still says the same as the item: the same front, and the old or the new back,
+     * or the one it had [before], which was accepted then.
+     */
+    fun include(
+        text: String?,
+        before: String,
+    ): Boolean {
+        if (text == null || text.take(HASH_LETTERS) != new.take(HASH_LETTERS)) return false
+        return text == before || text.drop(HASH_LETTERS) in listOf(old, new).map { it.drop(HASH_LETTERS) }
+    }
+}
+
+private const val HASH_LETTERS = 32
+
+/** A hash of [HASH_LETTERS] for the front, then one for the back. */
 private fun textHash(
     front: String,
     back: String,
-) = MessageDigest.getInstance("SHA-256").digest("$front\u0000$back".toByteArray()).toHexString()
+) = listOf(front, back).joinToString("") {
+    MessageDigest
+        .getInstance("SHA-256")
+        .digest(it.toByteArray())
+        .toHexString()
+        .take(HASH_LETTERS)
+}
 
 /** Counts how often the words of an Anki deck go forward in the alphabet, from one to the next. */
 private class Alphabet {

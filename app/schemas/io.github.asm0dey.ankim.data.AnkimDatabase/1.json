@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "3ea95dd130123cb972405415d0a15e58",
+    "identityHash": "08d3937fcfa5ef711a790112561f75ad",
     "entities": [
       {
         "tableName": "Deck",
@@ -235,7 +235,7 @@
       },
       {
         "tableName": "Track",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `itemId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `field` TEXT NOT NULL, `s90` REAL NOT NULL, `lastReviewAt` INTEGER, `dueAt` INTEGER, `queuedAt` INTEGER, `startedAt` INTEGER, `removed` INTEGER NOT NULL, `stability` REAL, `difficulty` REAL, `stabilityFast` REAL, FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `itemId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `field` TEXT NOT NULL, `s90` REAL NOT NULL, `lastReviewAt` INTEGER, `dueAt` INTEGER, `queuedAt` INTEGER, `startedAt` INTEGER, `removed` INTEGER NOT NULL, `imported` INTEGER NOT NULL, `stability` REAL, `difficulty` REAL, `stabilityFast` REAL, FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -290,6 +290,12 @@
           {
             "fieldPath": "removed",
             "columnName": "removed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imported",
+            "columnName": "imported",
             "affinity": "INTEGER",
             "notNull": true
           },
@@ -353,7 +359,7 @@
       },
       {
         "tableName": "MergedNote",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceKey` TEXT NOT NULL, `itemId` INTEGER NOT NULL, PRIMARY KEY(`sourceKey`), FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceKey` TEXT NOT NULL, `itemId` INTEGER NOT NULL, `text` TEXT NOT NULL, PRIMARY KEY(`sourceKey`), FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "sourceKey",
@@ -365,6 +371,12 @@
             "fieldPath": "itemId",
             "columnName": "itemId",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
             "notNull": true
           }
         ],
@@ -568,7 +580,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3ea95dd130123cb972405415d0a15e58')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '08d3937fcfa5ef711a790112561f75ad')"
     ]
   }
 }

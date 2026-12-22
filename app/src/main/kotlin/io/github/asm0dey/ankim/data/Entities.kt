@@ -118,6 +118,8 @@ data class Track(
     val startedAt: Long? = null,
     /** Taken out of study for good, also when the deck is imported again. */
     val removed: Boolean = false,
+    /** Whether [memory] began with a history from the deck file, whose reviews aren't stored as [Review]s. */
+    val imported: Boolean = false,
 )
 
 /** A note that became a part of an item made from another note, because both say the same. */
@@ -131,6 +133,8 @@ data class MergedNote(
     /** What would be the [Item.sourceKey] if the note had an item of its own. */
     @PrimaryKey val sourceKey: String,
     val itemId: Long,
+    /** A hash of the note's own text. It can differ from the item's, whose text comes from the other note. */
+    val text: String,
 )
 
 /** History the scheduler is tuned from: never updated, and deleted only along with its deck. */

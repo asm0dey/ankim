@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import io.github.asm0dey.ankim.data.Item
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /** Left free for the database and for the rest of the phone. */
@@ -68,6 +70,8 @@ internal class MediaFiles(
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                     }
+                    // The database must never survive a power cut that its media don't.
+                    output.fd.sync()
                 }
             } catch (e: IOException) {
                 // Reading only throws BadDeckFile, so this is the phone.
@@ -101,6 +105,15 @@ internal class MediaFiles(
             val file = File(directory, hash)
             if (!file.exists()) placed += file
             staged.moveTo(file)
+        }
+        syncNames()
+    }
+
+    /** Keeps the moves through a power cut. Not every file system can do this for a directory. */
+    private fun syncNames() {
+        try {
+            FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        } catch (_: IOException) {
         }
     }
 

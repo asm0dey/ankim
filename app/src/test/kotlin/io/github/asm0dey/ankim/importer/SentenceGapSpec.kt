@@ -215,6 +215,13 @@ class SentenceGapSpec :
             GapDeck(listOf("la", "el"), withoutArticle).gap("el taxi", "Viajamos en taxi.")?.answer shouldBe "en"
             GapDeck(listOf("la", "el"), rows).gap("el taxi", "Viajamos en taxi.") shouldBe null
             GapDeck(listOf("la", "el"), rows).gap("la calle", "Está en la calle.")?.answer shouldBe "la"
+
+            // A German deck whose field to choose from isn't the article.
+            val bare = rows("im Januar, im Februar, im April, im Juni, im Juli", "Heute ist _.")
+            val german = bare + rows("am Montag, am Dienstag, am Freitag, am Samstag, am Sonntag", "Es ist am _.")
+            GapDeck(listOf("im", "am"), bare).gap("im August", "Heute ist August.")?.answer shouldBe "ist"
+            GapDeck(listOf("im", "am"), german).gap("im August", "Heute ist August.") shouldBe null
+            GapDeck(listOf("im", "am"), german).gap("am Mittwoch", "Es ist am Mittwoch.")?.answer shouldBe "am"
         }
 
         test("an invisible mark can join the parts of a word") {

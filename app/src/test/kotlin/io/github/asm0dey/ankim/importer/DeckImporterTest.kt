@@ -25,13 +25,20 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -44,6 +51,9 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.startCoroutine
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
@@ -242,7 +252,23 @@ class DeckImporterTest {
 
     private suspend fun kinds(key: String) = item(key).tracks().map { it.kind to it.field }
 
-    private suspend fun everything(): List<Any?> = items() + items().flatMap { it.tracks() } + dao.mergedNotes() + mediaFiles()
+    /** Every row of every table, and all media. */
+    private fun everything(): List<Any?> =
+        listOf("Deck", "NoteMapping", "Item", "Track", "MergedNote", "Review", "Session", "KurtRow").flatMap { table ->
+            db.query("SELECT * FROM $table ORDER BY rowid", null).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(table to List(cursor.columnCount, cursor::getString)) }
+            }
+        } + mediaFiles()
+
+    /** Answers one question about the item, as a session does. */
+    private suspend fun study(
+        key: String,
+        kind: TrackKind,
+    ): Track {
+        val track = item(key).tracks().single { it.kind == kind }.studied()
+        dao.recordAnswer(Review(trackId = track.id, at = 5, rating = Rating.GOOD, durationMs = 1, sessionId = 1), track)
+        return track
+    }
 
     private fun mediaFiles() =
         mediaDir
@@ -375,6 +401,127 @@ class DeckImporterTest {
                 ImportSummary(0, 1, 0)
             items() shouldHaveSize 3
             item("a").back shouldBe "quiet, soft"
+            import(deckFile((listOf(word("a", "leise", "quiet, soft")) + notes.drop(1)).asSequence(), media = sounds)) shouldBe
+                ImportSummary(0, 0, 0)
+            // The new back is fine, too, and then the old one is over.
+            val both = listOf(word("a", "leise", "quiet, soft"), word("b", "leise", "quiet, soft", note = "a note"))
+            import(*both.toTypedArray()).added shouldBe 0
+            import(both[0], word("b", "leise", "quiet", note = "a note")) shouldBe ImportSummary(1, 0, 0)
+        }
+
+    @Test
+    fun `a merged note that becomes another word is an item of its own`() =
+        runBlocking<Unit> {
+            import(word("a", "leise", "quiet"), word("b", "leise", "quiet"), word("t", "Stuhl", "chair"))
+            val studied = study("a", TrackKind.UNDERSTAND)
+            val changed = arrayOf(word("a", "leise", "quiet"), word("b", "Tisch", "table", plural = "Tische"), word("t", "Stuhl", "chair"))
+            import(*changed) shouldBe ImportSummary(1, 0, 0)
+
+            item("a").extras.shouldBeEmpty()
+            item("a").tracks() shouldHaveSize 2
+            item("a").tracks().first() shouldBe studied
+            item("b").run { front to extras.map { it.value } } shouldBe ("Tisch" to listOf("Tische"))
+            item("b").tracks().filter { it.memory != null }.shouldBeEmpty()
+            dao.mergedNotes().shouldBeEmpty()
+            import(*changed) shouldBe ImportSummary(0, 0, 0)
+        }
+
+    @Test
+    fun `when the leading note becomes another word, the merged ones keep the old word together`() =
+        runBlocking<Unit> {
+            val names = mapOf(1L to "All::1", 2L to "All::2")
+            val choice = DeckChoice("All", setOf(1, 2), null)
+            val old = listOf(word("b", "leise", "quiet", note = "b's"), word("c", "leise", "quiet", plural = "x", deck = 2))
+            import(deckFile((listOf(word("a", "leise", "quiet")) + old).asSequence(), names), choice) shouldBe ImportSummary(1, 0, 0)
+            val studied = study("a", TrackKind.RECALL)
+
+            // Only one of the merged notes is there.
+            val changed = word("a", "Tisch", "table")
+            import(deckFile(sequenceOf(changed, old[0]), names), DeckChoice("All", setOf(1), null)) shouldBe ImportSummary(1, 1, 0)
+            item("a").run { listOf(front, back, note) } shouldBe listOf("Tisch", "table", null)
+            item("a").extras.shouldBeEmpty()
+            item("a").tracks().single { it.kind == TrackKind.RECALL } shouldBe studied
+            item("b").note shouldBe "b's"
+
+            import(deckFile((listOf(changed) + old).asSequence(), names), choice) shouldBe ImportSummary(0, 1, 0)
+            item("b").extras.map { it.value } shouldBe listOf("x")
+            dao.mergedNotes().map { it.sourceKey to it.itemId } shouldBe listOf("c" to item("b").id)
+        }
+
+    @Test
+    fun `a merged note that becomes a word that is there joins it`() =
+        runBlocking<Unit> {
+            import(word("a", "rojo", "red"), word("b", "rojo", "red"), word("c", "verde", "green"))
+            import(word("a", "rojo", "red"), word("b", "verde", "green", note = "b's"), word("c", "verde", "green")) shouldBe
+                ImportSummary(0, 1, 0)
+            item("c").note shouldBe "b's"
+            dao.mergedNotes().map { it.sourceKey to it.itemId } shouldBe listOf("b" to item("c").id)
+        }
+
+    private val withMedia =
+        listOf(
+            word(
+                "first",
+                "Kampf<img src=\"p.jpg\">",
+                "fight",
+                "der",
+                example = "Ich sehe den Kampf.<br>I see the fight.<br>[sound:s.mp3]",
+                sound = "[sound:w.mp3]",
+            ),
+            Note("pair", PAIRS, "Yo ___ alto. [sound:w.mp3]", "soy"),
+        ) + sentences().drop(1)
+
+    @Test
+    fun `a file without its media leaves the media alone`() =
+        runBlocking<Unit> {
+            val media = mapOf("p.jpg" to ByteArray(10), "s.mp3" to ByteArray(20), "w.mp3" to ByteArray(30))
+            import(deckFile(withMedia.asSequence(), media = media))
+            item("first").run { listOf(audio, image, gap?.audio) }.filterNotNull() shouldHaveSize 3
+            mediaFiles() shouldHaveSize 3
+
+            val before = everything()
+            repeat(2) {
+                import(deckFile(withMedia.asSequence())) shouldBe ImportSummary(0, 0, 0)
+                everything() shouldBe before
+            }
+            // One that the note doesn't name any more goes, also when the others are missing.
+            val silent = word("first", "Kampf<img src=\"p.jpg\">", "fight", "der", example = "Ich sehe den Kampf.<br>I see the fight.")
+            import(deckFile((listOf(silent) + withMedia.drop(1)).asSequence())) shouldBe ImportSummary(0, 1, 0)
+            item("first").run { listOf(audio, image != null, gap?.audio, gap?.answer) } shouldBe listOf(null, true, null, "den")
+        }
+
+    @Test
+    fun `a card that changes its kind keeps its progress`() =
+        runBlocking<Unit> {
+            val gap = Note("n", PAIRS, "Ich ___ müde.", "bin")
+            val plain = Note("n", PAIRS, "Ich ___ müde.", "bin, oder ich war es")
+            for ((from, to) in listOf(gap to plain, plain to gap)) {
+                import(from)
+                val old = item("n:0")
+                val studied = study("n:0", TrackKind.valueOf(old.kind.name)).copy(removed = true)
+                dao.updateTracks(listOf(studied))
+
+                import(to) shouldBe ImportSummary(0, 1, 0)
+                val new = item("n:0")
+                new.kind shouldNotBe old.kind
+                new.tracks() shouldBe listOf(studied.copy(kind = TrackKind.valueOf(new.kind.name)))
+                dao.reviews(studied.id) shouldHaveSize 1
+                import(to) shouldBe ImportSummary(0, 0, 0)
+                dao.deleteDeck(new.deckId)
+            }
+        }
+
+    @Test
+    fun `a part of a deck, which teaches less, takes no gap away`() =
+        runBlocking<Unit> {
+            val notes = sentences()
+            import(*notes.toTypedArray())
+            val gap = item("first").gap.shouldNotBeNull()
+            import(notes.first(), notes.last()) shouldBe ImportSummary(0, 0, 0)
+            item("first").gap shouldBe gap
+            // It isn't about another word.
+            import(word("first", "Streit", "quarrel", "der"))
+            item("first").gap shouldBe null
         }
 
     @Test
@@ -540,6 +687,7 @@ class DeckImporterTest {
             understand.dueAt shouldBe START + 5 * DAY + (expected.intervalDays * DAY.toDouble()).toLong()
             understand.startedAt shouldBe START
             recall.startedAt shouldBe START + 7
+            item("a").tracks().map { it.imported } shouldBe listOf(true, true)
             recall.memory.shouldNotBeNull()
         }
 
@@ -554,6 +702,21 @@ class DeckImporterTest {
                 track.lastReviewAt.shouldNotBeNull() shouldBeLessThan now + 1
                 track.dueAt.shouldNotBeNull() shouldBeLessThan now + 200 * 365 * DAY
             }
+        }
+
+    @Test
+    fun `a review from the future counts as one from today`() =
+        runBlocking<Unit> {
+            val future = 4_070_908_800_000L // 2099
+            import(
+                word("a", "leise", "quiet", reviews = mapOf(0 to listOf(START to 3, START + 2 * DAY to 3, future to 3, future + DAY to 3))),
+            )
+            val track = item("a").tracks().first()
+            val today = track.lastReviewAt.shouldNotBeNull()
+            val days = (today - START - 2 * DAY).toFloat() / DAY
+            val expected = fsrs.replay(listOf(PastReview(3, 0f), PastReview(3, 2f), PastReview(3, days), PastReview(3, 0f)))
+            track.s90 shouldBe (expected.s90 plusOrMinus expected.s90 / 1000)
+            track.startedAt.shouldNotBeNull() shouldBeLessThan START + 600_000
         }
 
     @Test
@@ -579,6 +742,7 @@ class DeckImporterTest {
                 ImportSummary(0, 1, 0)
             item("a").tracks().first().lastReviewAt shouldBe START
             item("b").tracks().first() shouldBe studied.studied()
+            (item("a").tracks() + item("b").tracks()).map { it.imported } shouldBe listOf(true, false, false, false)
         }
 
     private fun Track.studied() =
@@ -688,6 +852,94 @@ class DeckImporterTest {
             shouldThrow<CancellationException> { async { import(file) { if (it == 1f) cancel() } }.await() }
             items() shouldHaveSize 1203
             mediaFiles() shouldHaveSize 2
+        }
+
+    /** Whoever asks it for the job, as a check for cancelling does, first gets [look] called. */
+    private class Watching(
+        private val job: Job,
+        private val look: () -> Unit,
+    ) : CoroutineContext {
+        override fun <E : CoroutineContext.Element> get(key: CoroutineContext.Key<E>): E? {
+            if (key === Job) look()
+            return job[key]
+        }
+
+        override fun <R> fold(
+            initial: R,
+            operation: (R, CoroutineContext.Element) -> R,
+        ): R = job.fold(initial, operation)
+
+        override fun minusKey(key: CoroutineContext.Key<*>) = job.minusKey(key)
+    }
+
+    @Test
+    fun `cancelling while the media move into place leaves everything as it was`() =
+        runBlocking<Unit> {
+            importFirst()
+            val before = everything()
+            val file =
+                deckFile(
+                    (0..9).asSequence().map { word("s$it", "word$it", "meaning", sound = "[sound:$it.mp3]") },
+                    media = (0..9).associate { "$it.mp3" to ByteArray(100) { byte -> (it + byte).toByte() } },
+                )
+            var placed = 0
+            val job = Job()
+            val watching =
+                Watching(job) {
+                    placed = maxOf(placed, mediaDir.listFiles { it.isFile }.orEmpty().size - 1)
+                    if (placed == 3) job.cancel()
+                }
+            val result = CompletableDeferred<Result<ImportSummary>>()
+            suspend { import(file) }.startCoroutine(Continuation(watching) { result.complete(it) })
+            shouldThrow<CancellationException> { result.await().getOrThrow() }
+            placed shouldBe 3
+            everything() shouldBe before
+        }
+
+    @Test
+    fun `two imports at once don't disturb each other`() =
+        runBlocking<Unit> {
+            fun file(name: String) =
+                deckFile(
+                    List(300) { word("$name$it", "$name$it", "meaning", sound = "[sound:$it.mp3]") }.asSequence(),
+                    media = List(300) { "$it.mp3" to "$name$it".toByteArray() }.toMap(),
+                )
+
+            val files = listOf("one", "two", "one").map { it to file(it) }
+            val summaries =
+                files.map { (name, file) -> async(Dispatchers.IO) { import(file, DeckChoice(name, setOf(1), null)) } }.awaitAll()
+            summaries.map { it.added }.sorted() shouldBe listOf(0, 300, 300)
+            items() shouldHaveSize 600
+            mediaFiles().map { it.first } shouldBe items().mapNotNull { it.audio }.sorted()
+        }
+
+    @Test
+    fun `answers given during an import are kept`() =
+        runBlocking<Unit> {
+            importFirst()
+            val scope = this
+            val answers = mutableListOf<Job>()
+            val track = item("old").tracks().first()
+            var isAsked = false
+
+            suspend fun answer(at: Long) =
+                dao.recordAnswer(
+                    Review(trackId = track.id, at = at, rating = Rating.GOOD, durationMs = 1, sessionId = 1),
+                    track.studied().copy(lastReviewAt = at),
+                )
+            val notes = List(1200) { word("new$it", "word$it", "meaning$it") } + word("old", "rojo", "red, ruddy")
+            import(deckFile(notes.asSequence())) { progress ->
+                // Before the writing starts, an answer doesn't have to wait.
+                if (progress in 0.4f..0.7f && !isAsked) {
+                    isAsked = true
+                    runBlocking { withTimeout(10.seconds) { answer(1) } }
+                }
+                if (progress in 0.85f..0.99f && answers.isEmpty()) answers += scope.launch(Dispatchers.IO) { answer(2) }
+            } shouldBe ImportSummary(1200, 1, 0)
+            answers.single().join()
+            dao.reviews(track.id).map { it.at } shouldBe listOf(1L, 2L)
+            item("old").tracks().first() shouldBe track.studied().copy(lastReviewAt = 2)
+            item("old").back shouldBe "red, ruddy"
         }
 
     @Test

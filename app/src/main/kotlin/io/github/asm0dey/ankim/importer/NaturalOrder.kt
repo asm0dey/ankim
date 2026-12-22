@@ -25,6 +25,9 @@ private fun compareNaturally(
             if (order != 0) return order
             atA = numberA.range.last + 1
             atB = numberB.range.last + 1
+        } else if (numberA != null || numberB != null) {
+            // By code point, digits of different scripts would stand on both sides of a letter.
+            return if (numberA != null) -1 else 1
         } else {
             val (charA, charB) = a.codePointAt(atA) to b.codePointAt(atB)
             if (charA != charB) return charA.compareTo(charB)
