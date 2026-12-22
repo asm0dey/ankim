@@ -67,6 +67,22 @@ class NounDictionarySpec :
                 find("Gepard") shouldBe null
                 find("Gepard", M) shouldBe Noun("Gepard", M, listOf("Geparde", "Geparden"))
             }
+            test("a plural-only word is no feminine singular") {
+                find("Shorts") shouldBe null
+                find("Shorts", F) shouldBe null
+            }
+            test("a gender that contradicts the last part of the word or its suffix is left out") {
+                listOf("Kondenswasser", "Beefsteak", "Kamerafrau", "Schlußstein", "Zarentum", "Elektrik").forEach {
+                    find(it) shouldBe null
+                }
+            }
+            test("everyday words that only look like such compounds stay") {
+                find("Antwort")?.gender shouldBe F
+                find("Kartoffel")?.gender shouldBe F
+                find("Samstag")?.gender shouldBe M
+                find("Haustier")?.gender shouldBe N
+                find("Kuchen")?.gender shouldBe M
+            }
             test("case matters") {
                 find("hund") shouldBe null
             }
