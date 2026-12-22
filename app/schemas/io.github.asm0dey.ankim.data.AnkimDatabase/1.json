@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "db7a07283532dbd2401b5873b3442bd2",
+    "identityHash": "3ea95dd130123cb972405415d0a15e58",
     "entities": [
       {
         "tableName": "Deck",
@@ -235,7 +235,7 @@
       },
       {
         "tableName": "Track",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `itemId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `field` TEXT NOT NULL, `s90` REAL NOT NULL, `lastReviewAt` INTEGER, `dueAt` INTEGER, `queuedAt` INTEGER, `startedAt` INTEGER, `stability` REAL, `difficulty` REAL, `stabilityFast` REAL, FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `itemId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `field` TEXT NOT NULL, `s90` REAL NOT NULL, `lastReviewAt` INTEGER, `dueAt` INTEGER, `queuedAt` INTEGER, `startedAt` INTEGER, `removed` INTEGER NOT NULL, `stability` REAL, `difficulty` REAL, `stabilityFast` REAL, FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -288,6 +288,12 @@
             "affinity": "INTEGER"
           },
           {
+            "fieldPath": "removed",
+            "columnName": "removed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
             "fieldPath": "memory.stability",
             "columnName": "stability",
             "affinity": "REAL"
@@ -329,6 +335,54 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_Track_dueAt` ON `${TABLE_NAME}` (`dueAt`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "Item",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "itemId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "MergedNote",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceKey` TEXT NOT NULL, `itemId` INTEGER NOT NULL, PRIMARY KEY(`sourceKey`), FOREIGN KEY(`itemId`) REFERENCES `Item`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "sourceKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_MergedNote_itemId",
+            "unique": false,
+            "columnNames": [
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_MergedNote_itemId` ON `${TABLE_NAME}` (`itemId`)"
           }
         ],
         "foreignKeys": [
@@ -514,7 +568,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'db7a07283532dbd2401b5873b3442bd2')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3ea95dd130123cb972405415d0a15e58')"
     ]
   }
 }

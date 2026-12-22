@@ -84,6 +84,8 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.useJUnitPlatform()
+                // No more than a phone gives an app, so that reading a big deck in one piece fails here.
+                it.maxHeapSize = "256m"
                 // Robolectric's Android 17 (SDK 37) sandbox reaches into jdk.internal.access.
                 it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
                 it.inputs.files(buildRustHost)

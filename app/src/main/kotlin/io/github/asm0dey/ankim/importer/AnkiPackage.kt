@@ -77,12 +77,19 @@ class AnkiPackage private constructor(
     val decks: List<AnkiDeck>,
     val noteTypes: List<AnkiNoteType>,
 ) : Closeable {
-    /** Notes with a card in one of these decks, oldest first, each with only its cards in these decks. */
-    fun notes(deckIds: Set<Long>): Sequence<AnkiNote> =
+    /**
+     * Notes with a card in one of these decks, oldest first, each with only its cards in these decks. [onPage] is called
+     * now and then, also while there are no such notes, and can stop the reading with an exception.
+     */
+    fun notes(
+        deckIds: Set<Long>,
+        onPage: () -> Unit = {},
+    ): Sequence<AnkiNote> =
         sequence {
             val fieldCounts = noteTypes.associate { it.id to it.fields.size }
             var after = Long.MIN_VALUE
             while (true) {
+                onPage()
                 // No cursor stays open while the caller works: one who stops halfway would never close it.
                 val page = readable { database.notePage(after) }
                 if (page.isEmpty()) break
@@ -97,6 +104,8 @@ class AnkiPackage private constructor(
                 after = page.last().id
             }
         }
+
+    fun hasMedia(name: String): Boolean = name in media
 
     /** Null when the file has no media called [name]. */
     fun openMedia(name: String): InputStream? =
@@ -149,8 +158,8 @@ class AnkiPackage private constructor(
     }
 }
 
-private const val DAMAGED = "This deck file is damaged or incomplete. Try to download or export it again."
-private const val TOO_LARGE = "This deck is too large."
+internal const val DAMAGED = "This deck file is damaged or incomplete. Try to download or export it again."
+internal const val TOO_LARGE = "This deck is too large."
 
 /** What Anki writes between deck levels and between fields. */
 private const val LEVEL = '\u001f'

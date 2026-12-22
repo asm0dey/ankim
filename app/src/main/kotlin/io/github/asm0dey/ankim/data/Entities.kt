@@ -116,6 +116,21 @@ data class Track(
     val queuedAt: Long? = null,
     /** When the track was first studied. */
     val startedAt: Long? = null,
+    /** Taken out of study for good, also when the deck is imported again. */
+    val removed: Boolean = false,
+)
+
+/** A note that became a part of an item made from another note, because both say the same. */
+@Entity(
+    foreignKeys = [
+        ForeignKey(entity = Item::class, parentColumns = ["id"], childColumns = ["itemId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("itemId")],
+)
+data class MergedNote(
+    /** What would be the [Item.sourceKey] if the note had an item of its own. */
+    @PrimaryKey val sourceKey: String,
+    val itemId: Long,
 )
 
 /** History the scheduler is tuned from: never updated, and deleted only along with its deck. */

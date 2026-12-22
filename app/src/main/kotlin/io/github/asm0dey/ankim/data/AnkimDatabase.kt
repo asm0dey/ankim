@@ -9,7 +9,16 @@ import org.json.JSONObject
 
 // No destructive migration fallback: progress must survive app updates.
 @Database(
-    entities = [Deck::class, NoteMapping::class, Item::class, Track::class, Review::class, Session::class, KurtRow::class],
+    entities = [
+        Deck::class,
+        NoteMapping::class,
+        Item::class,
+        Track::class,
+        MergedNote::class,
+        Review::class,
+        Session::class,
+        KurtRow::class,
+    ],
     version = 1,
     exportSchema = true,
 )
