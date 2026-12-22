@@ -87,6 +87,8 @@ An imported note becomes one **word**, or one or more **plain cards** if it isn'
 - **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. Grammar takes at most a third of it. Installing a later stage or importing a deck with history therefore never causes a flood.
 - **Plain cards** have one track and appear as flip cards.
 - **Gap cards** are the main way to learn grammar (decided): a full phrase with something missing, and the user puts in the right word in the right form. They come from Anki cloze notes, from `[gaps]` in Markdown files, and from ordinary cards with a blank such as `___` in the question. The gap shows the deck's hint if it has one, usually the base form: *Ich helfe [… der] Mann* wants *dem*. The answer must be exact. Typing the base form gets "Right word, wrong form". Afterwards the whole correct sentence is shown and read aloud, with the note's extra text as the reason. Gaps longer than 3 words, or several gaps hidden at once, are flip cards (call).
+- **Sentence gaps (decided):** a German word whose card has an example sentence also gets a Gap track, made on the phone from that sentence. For a noun the gap is the article or *ein*-word in front of it (*Ich tanze mit [… mein] Partner*: *meinem*), including articles that don't change, so that "it always changes" is never a safe guess. For other words it is the changed form (*leicht*: *einen leichten Rucksack*). The sentence's translation is shown with the question, because *den Künstler* and *die Künstler* can both fit without it. A sentence the rules can't handle with certainty makes no gap.
+- **The deck's own article and plural** beat the dictionary's. Plural-only words (*die Leute*) are never taught as feminine.
 - **Language** belongs to the deck: guessed at import, changed by the user, or none. The voice and spelling rules follow it. The dictionary and the Article and Plural tracks apply to German decks only. In this document "German" in Understand and Recall means the deck's language.
 
 ### Practice
@@ -154,6 +156,8 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 ### Importing decks
 
 - Anki `.apkg` and `.colpkg` files, both the older and the current format, with notes, media and review history where present. History from a German-to-meaning card seeds Understand, and from a meaning-to-German card seeds Recall. A note's other cards become plain cards with their own history, so nothing is lost.
+- The first real deck is a B1 word list from German to Russian, 3,322 words with article, plural, picture, audio and an example sentence (`Goethe-Zertifikat_B1_Wortliste____DERU.apkg`, the user's download). It is never added to the repository.
+- Subdecks come in as one deck with their parent (call). New words from an alphabetical deck are shuffled, others keep the deck's order (call).
 - The user picks which decks to bring in, and can switch a deck off later. Switched-off decks never count as due.
 - After import, for each note type, a screen shows sample notes and asks which field is the word and which is the meaning, and what language the deck teaches, with guesses filled in. Audio and pictures are detected.
 - Importing the same deck again updates its text and adds new notes, without touching progress.
@@ -195,7 +199,7 @@ Each stage is usable by itself and gets its own implementation plan.
 
 0. **Risk check.** Prove `fsrs-rs` 7 schedules a card on a real Android phone. If it can't be made to work, stop and return to the user with options.
 1. **Daily habit, words and grammar.** Import, Flip, the dictionary, the Understand, Recall, Article and Plural tracks, FSRS-7, sessions and daily load, Kurt with stripes, ice and missed days, reminders, backup. Because chests arrive in stage 3, stage 1 gives one ice cube for every new stripe (call).
-2. **Deeper grammar.** Verb forms, and cases in AI sentences. Reconsider before planning it: since grammar is decks, AI sentences may be better as generated gap decks in any language than as a German-only track.
+2. **Deeper grammar.** Verb forms, and cases in AI sentences. Reconsider before planning it: sentence gaps from the deck already cover much of the case practice, and since grammar is decks, AI sentences may be better as generated gap decks in any language than as a German-only track.
 3. **Prizes.** Chests, cosmetics, achievements, Match.
 
 ## The how
