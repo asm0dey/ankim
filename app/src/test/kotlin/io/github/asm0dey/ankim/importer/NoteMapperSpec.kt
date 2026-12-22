@@ -219,6 +219,48 @@ class NoteMapperSpec :
                 items(answer, PastReview(3, 0f)) shouldBe listOf(ItemKind.WORD, ItemKind.PLAIN)
                 items("$answer{{More}}") shouldBe listOf(ItemKind.WORD, ItemKind.PLAIN)
             }
+            context("a card that shows both sides stays if the word doesn't have what its answer adds") {
+                val fields = listOf("A", "B", "Helper", "Past", "Why", "S1", "S2")
+                val type = noteType(fields, "{{A}}{{S1}}" to "{{B}}", "{{A}} {{B}}" to "{{Helper}}{{Past}}{{Why}}{{S2}}")
+
+                fun items(vararg values: String) =
+                    mapped(type, note("gehen", "to go", *values).copy(cards = listOf(card(0), card(1)))) {
+                        copy(
+                            extraFields =
+                                listOf(
+                                    ExtraField("Helper", listOf("hat", "ist"), false, emptyList()),
+                                    ExtraField("Past", emptyList(), false, listOf("-")),
+                                ),
+                            noteField = "Why",
+                            audioField = "S1",
+                        )
+                    }.map { it.kind to it.audio }
+                val word = ItemKind.WORD to "1.mp3"
+                val s1 = "[sound:1.mp3]"
+                val s2 = "[sound:2.mp3]"
+                val picture = "<img src=p.jpg>"
+                test("a value that is no option") {
+                    items("hat or ist", "", "", s1, "") shouldBe listOf(word, ItemKind.PLAIN to null)
+                    items("hat or ist", "ging", "strong", s1, "") shouldBe listOf(word, ItemKind.PLAIN to null)
+                }
+                test("a value too long to type") {
+                    items("", "x".repeat(101), "", s1, "") shouldBe listOf(word, ItemKind.PLAIN to null)
+                }
+                test("a recording, unless it comes with an extra") {
+                    items("", "", "", s1, s2) shouldBe listOf(word, ItemKind.PLAIN to "2.mp3")
+                    items("", "-", "", s1, s2) shouldBe listOf(word, ItemKind.PLAIN to "2.mp3")
+                    items("ist", "ging", "", s1, s2) shouldBe listOf(word)
+                    items("", "", "", s1, s1) shouldBe listOf(word)
+                }
+                test("a picture, even with an extra") {
+                    items("", "", "", s1, picture) shouldBe listOf(word, ItemKind.PLAIN to null)
+                    items("ist", "", "", s1, picture) shouldBe listOf(word, ItemKind.PLAIN to null)
+                    items("", "", "strong $picture", s1, "") shouldBe listOf(word, ItemKind.PLAIN to null)
+                }
+                test("but not for a filler or the note") {
+                    items("", "-", "strong", s1, "") shouldBe listOf(word)
+                }
+            }
             test("a card that only plays the word asks for its meaning") {
                 val type = noteType(listOf("Word", "Meaning", "Sound"), "Listen: {{Sound}}" to "{{Word}} {{Meaning}}")
                 val note = note("Hund", "dog", "[sound:h.mp3]").copy(cards = listOf(card(0, PastReview(3, 0f))))
@@ -311,6 +353,12 @@ class NoteMapperSpec :
                 val row = note("Why?", "Because.", "", "[sound:b.mp3]")
                 val plain = mapped(type, row) { copy(isWords = false, noteField = "Back") }.single()
                 plain.run { this.back to note } shouldBe (back to null)
+            }
+            test("of a gap card has no cloze syntax") {
+                val type =
+                    noteType(listOf("T", "Extra"), "{{cloze:T}}" to "{{cloze:T}}<br>{{T}}<br>{{Extra}}", isCloze = true)
+                val row = note("Ich {{c1::sehe}} dich.", "a verb")
+                mapped(type, row) { copy(isWords = false, meaningField = null, noteField = "Extra") }.single().note shouldBe "a verb"
             }
             test("doesn't stop a blank from being a gap") {
                 val type = noteType(listOf("Front", "Back", "Why"), "{{Front}}" to "$ANSWER{{Back}}<hr>{{Why}}")

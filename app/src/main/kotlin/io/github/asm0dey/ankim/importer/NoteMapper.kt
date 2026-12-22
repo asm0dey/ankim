@@ -95,7 +95,7 @@ fun mapNote(
     val wordCards = mutableMapOf<TrackKind, CardFaces>()
     val others = faces.filter { face -> face.wordTrack()?.let { wordCards.putIfAbsent(it, face) == null } != true }
     val histories = wordCards.flatMap { (track, face) -> face.card.histories(track).toList() }.toMap()
-    val plain = others.asSequence().filterNot { it.repeatsWord() }.mapNotNull { it.plainCard() }
+    val plain = others.asSequence().filterNot { it.repeats(word) }.mapNotNull { it.plainCard() }
     return (sequenceOf(word.copy(histories = histories)) + plain).upToLimit()
 }
 
@@ -192,10 +192,23 @@ private class CardFaces(
     /** The fields with text that only the answer has. */
     private fun added() = (answered - asked).filter { cleanField(fields[it].orEmpty()).text.isNotEmpty() }
 
-    /** Whether it shows both sides of the word, asks for nothing that the word doesn't ask for, and has no history to lose. */
-    fun repeatsWord() =
-        mapping.wordField in asked && mapping.meaningField in asked && card.histories(TrackKind.PLAIN).isEmpty() &&
-            (added() - mapping.extraFields.map { it.name }.toSet()).all { it == mapping.noteField }
+    /** Whether it shows both sides of [word], its answer adds nothing that [word] doesn't have, and there is no history to lose. */
+    fun repeats(word: DraftItem): Boolean {
+        if (mapping.wordField !in asked || mapping.meaningField !in asked || card.histories(TrackKind.PLAIN).isNotEmpty()) return false
+        val extras = word.extras.map { it.name }
+        val added = added()
+        val isKnown =
+            added.all { name ->
+                name in extras || name == mapping.noteField ||
+                    mapping.extraFields.any { it.name == name && cleanField(fields[name].orEmpty()).text in it.ignored }
+            }
+        // The whole answer also has media that the template puts into an attribute.
+        val media = (answered - asked).map { cleanField(fields[it].orEmpty()) } + cleanField(answer(""))
+        val hasNewSound = media.any { it.audio !in listOf(null, word.audio, front.audio) }
+        val hasNewImage = media.any { it.image !in listOf(null, word.image, front.image) }
+        // Beside an extra, a recording only reads the same aloud.
+        return isKnown && !hasNewImage && (!hasNewSound || added.any { it in extras })
+    }
 
     fun gapCard(): DraftItem? {
         if (blank !in front.text) return null
@@ -333,10 +346,12 @@ private fun clozeCard(
     val answers = mutableListOf<Pair<String, String>>()
 
     val asked = mutableSetOf<String>()
+    val clozes = mutableSetOf<String>()
 
     fun question(number: Int?) =
         cleanField(
             render(template.question, filled) { filters, name ->
+                if ("cloze" in filters) clozes += name
                 when {
                     "type" in filters -> null
 
@@ -356,6 +371,7 @@ private fun clozeCard(
     val rest =
         cleanField(
             render(template.answer, filled) { filters, name ->
+                if ("cloze" in filters) clozes += name
                 if ("cloze" in filters || name == "FrontSide") null else fields[name].also { answered += name }
             },
         )
@@ -374,7 +390,7 @@ private fun clozeCard(
         )
     val track = if (gap == null) TrackKind.PLAIN else TrackKind.GAP
     // Everything else on the answer. A mapping without a note wants none of it.
-    val noteFields = mapping.noteField?.let { note -> (answered - asked + note).filter { it != mapping.meaningField } }.orEmpty()
+    val noteFields = mapping.noteField?.let { note -> (answered - asked + note - clozes).filter { it != mapping.meaningField } }.orEmpty()
     val notes = noteFields.mapNotNull { fields.note(it) }.joinToString("\n").take(MAX_TEXT)
     return item.copy(note = notes.ifEmpty { null }, image = sentence.image ?: rest.image, histories = card.histories(track))
 }
