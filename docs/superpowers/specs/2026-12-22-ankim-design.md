@@ -82,8 +82,8 @@ An imported note becomes one **word**, or one or more **gap cards** or **plain c
 
 - "New" lasts until the track's stability passes 3 days. "Learning" and "Strong" also go by stability. Here and below, "days of stability" means the interval at which FSRS expects 90% recall.
 - An exercise grades only the track it belongs to.
-- **Unlocking:** Recall opens when Understand reaches 3 days of stability. Grammar tracks open when it reaches 7. At most one new track per word starts per day, because in FSRS-7 a single right answer is already worth about 5 days.
-- **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. Grammar takes at most a third of it, and Recall and new words share the rest equally, so words are learned well enough to produce, not only to recognise. Installing a later stage or importing a deck with history therefore never causes a flood.
+- **Unlocking:** Recall opens when Understand reaches 3 days of stability. The other tracks open when it reaches 7. At most one new track per word starts per day, because in FSRS-7 a single right answer is already worth about 5 days.
+- **Pacing:** newly opened tracks wait in a queue and share the daily new-item budget with new words. The app doesn't distinguish vocabulary from grammar (decided): what is studied is up to the user, who switches decks on and off. New cards and the next exercises of cards already begun take turns, and so do the decks. Installing a later stage or importing a deck with history therefore never causes a flood.
 - **Plain cards** have one track and appear as flip cards.
 - **Gap cards** are the main way to learn grammar (decided): a full phrase with something missing, and the user puts in the right word in the right form. They come from Anki cloze notes, from `[gaps]` in Markdown files, and from ordinary cards with a blank such as `___` in the question. The gap shows the deck's hint if it has one, usually the base form: *Ich helfe [… der] Mann* wants *dem*. The answer must be exact. Typing the base form gets "Right word, wrong form". Afterwards the whole correct sentence is shown and read aloud, with the note's extra text as the reason. Gaps longer than 3 words, or several gaps hidden at once, are flip cards (call).
 - **Sentence gaps (decided):** a word whose card has an example sentence also gets a Gap track, made from that sentence by comparing letters only. If the deck shows a choice value before the word (*der Partner*), the gap is the short word in front of it that starts with the same letter (*Ich sehe [… der] Kampf*: *den*), also when it hasn't changed. Otherwise it is the word itself, when it appears in a changed form (*leise*: *mit leiser Stimme*). The translation is shown with the question. A sentence without exactly one match makes no gap.
@@ -95,7 +95,7 @@ An imported note becomes one **word**, or one or more **gap cards** or **plain c
 Exercises get harder as a track gets stronger, as in the table above.
 
 - **Wrong answer:** show the right one with a one-line reason, then ask again before the session ends.
-- **Grading (call):** wrong is Again. Right is Good. Right but with a small typo is Hard, for Understand and Recall only: in grammar one letter is often the whole point (*den*, *dem*), so there it is wrong. The app assigns Easy only when the user presses "I know this" on a new card (decided): it then returns after about two months as a check, and doesn't use up the day's new items. Every answer is recorded, including repeats in the same session, because FSRS-7 models same-day reviews.
+- **Grading (call):** wrong is Again. Right is Good. Right but with a small typo is Hard, for Understand and Recall only: where the form itself is asked, one letter is often the whole point (*den*, *dem*), so there it is wrong. The app assigns Easy only when the user presses "I know this" on a new card (decided): it then returns after about two months as a check, and doesn't use up the day's new items. Every answer is recorded, including repeats in the same session, because FSRS-7 models same-day reviews.
 - **Typed answers (call):** letter case, punctuation, text in brackets and words starting with `+` never matter, so *abbiegen* is right for *ab|biegen* and *denken an* for *denken an +Akk*. A missing accent or umlaut is wrong, with a note, because it can change the word. Comparison follows Unicode, not the rules of a language.
 - **Audio:** the deck's recording if there is one, otherwise Android's text-to-speech in the deck's language. With neither, listening exercises are not offered.
 
@@ -209,6 +209,6 @@ Each stage is usable by itself and gets its own implementation plan.
 - Import against real decks in both formats, plus broken files and re-import.
 - FSRS results against the Rust library's own reference values.
 - Session filling after a long break.
-- Typed-answer checking, including accents and no typo allowance in grammar.
+- Typed-answer checking, including accents and no typo allowance where the form is asked.
 - New-item limits for someone who does one session a day, and for someone who only flips.
 - Every rule about words tested with decks in at least two unrelated languages.
