@@ -20,6 +20,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -50,12 +51,14 @@ class AnkiPackageTest {
             zip.entries().asSequence().associate { it.name to zip.getInputStream(it).readBytes() }
         }
 
-    private fun zipOf(entries: Map<String, ByteArray>) =
+    private fun zipOf(entries: Map<String, ByteArray>) = zipOfStreams(entries.mapValues { it.value.inputStream() })
+
+    private fun zipOfStreams(entries: Map<String, InputStream>) =
         File(temp.root, "made.apkg").also { file ->
             ZipOutputStream(file.outputStream()).use { zip ->
-                for ((name, bytes) in entries) {
+                for ((name, content) in entries) {
                     zip.putNextEntry(ZipEntry(name))
-                    zip.write(bytes)
+                    content.use { it.copyTo(zip) }
                 }
             }
         }
@@ -63,9 +66,31 @@ class AnkiPackageTest {
     /** The legacy fixture after [change] to its database. */
     private fun changedDatabase(change: (SQLiteDatabase) -> Unit): File {
         val entries = entries(fixture("legacy.apkg"))
-        val file = temp.newFile().apply { writeBytes(entries.getValue("collection.anki21")) }
+        val database = changed(entries.getValue("collection.anki21"), change)
+        return zipOfStreams(entries.mapValues { it.value.inputStream() } + ("collection.anki21" to database.inputStream()))
+    }
+
+    /** The current fixture after [change] to its database. */
+    private fun changedCurrentDatabase(change: (SQLiteDatabase) -> Unit): File {
+        val entries = entries(fixture("current.apkg"))
+        val database = Zstd.decompress(entries.getValue("collection.anki21b"), 1 shl 20)
+        return zipOf(entries + ("collection.anki21b" to Zstd.compress(changed(database, change).readBytes())))
+    }
+
+    private fun changed(
+        database: ByteArray,
+        change: (SQLiteDatabase) -> Unit,
+    ): File {
+        val file = temp.newFile().apply { writeBytes(database) }
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use(change)
-        return zipOf(entries + ("collection.anki21" to file.readBytes()))
+        return file
+    }
+
+    /** Lets every column of [table] hold anything, any number of times. */
+    private fun SQLiteDatabase.dropConstraints(table: String) {
+        execSQL("CREATE TABLE loose AS SELECT * FROM $table")
+        execSQL("DROP TABLE $table")
+        execSQL("ALTER TABLE loose RENAME TO $table")
     }
 
     private fun AnkiPackage.allNotes() = notes(decks.map { it.id }.toSet()).toList()
@@ -264,6 +289,107 @@ class AnkiPackageTest {
                     SELECT i AS id, (SELECT min(id) FROM cards) AS cid, 1 AS ease, 1 AS type FROM n
                     """,
                 )
+            }
+        reasonFor(file) shouldContain "damaged"
+    }
+
+    @Test
+    fun `refuses note ids that are not whole numbers, instead of reading them forever`() {
+        for (id in listOf("'abc'", "0.5")) {
+            val file =
+                changedDatabase { db ->
+                    db.dropConstraints("notes")
+                    // Alone and with a card, so that reading it again and again would give endless notes.
+                    db.execSQL("DELETE FROM notes WHERE id > (SELECT min(id) FROM notes)")
+                    db.execSQL("UPDATE notes SET id = $id")
+                    db.execSQL("UPDATE cards SET nid = 0")
+                }
+            withClue(id) {
+                val reason =
+                    shouldThrow<BadDeckFile> {
+                        read(file) { pkg -> pkg.notes(pkg.decks.map { it.id }.toSet()).take(1000).toList() }
+                    }.reason
+                reason shouldContain "damaged"
+            }
+        }
+    }
+
+    @Test
+    fun `refuses review times that are not whole numbers`() {
+        val file =
+            changedDatabase { db ->
+                db.dropConstraints("revlog")
+                db.execSQL("UPDATE revlog SET id = 'abc' WHERE id = (SELECT max(id) FROM revlog WHERE ease > 0)")
+            }
+        reasonFor(file) shouldContain "damaged"
+    }
+
+    @Test
+    fun `sorts reviews by time and accepts two at the same time`() {
+        val day = 86_400_000L
+        val file =
+            changedDatabase { db ->
+                db.dropConstraints("revlog")
+                db.execSQL("DELETE FROM revlog")
+                for ((at, ease) in listOf(5 * day to 4, 2 * day to 3, 1 * day to 1, 2 * day to 3)) {
+                    db.execSQL("INSERT INTO revlog SELECT $at, min(id), 0, $ease, 1, 1, 0, 0, 1 FROM cards")
+                }
+            }
+        val card = read(file) { it.allNotes() }.first().cards.first()
+        card.history shouldBe listOf(PastReview(1, 0f), PastReview(3, 1f), PastReview(3, 0f), PastReview(4, 3f))
+        card.lastReviewAt shouldBe 5 * day
+    }
+
+    @Test
+    fun `small files cannot fill the memory`() {
+        val separators =
+            changedDatabase { it.execSQL("UPDATE notes SET flds = replace(hex(zeroblob(7500000)), '0', x'1f')") }
+        reasonFor(separators) shouldContain "damaged"
+
+        val longGuids =
+            changedDatabase { db ->
+                db.execSQL(
+                    """
+                    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+                    INSERT INTO notes SELECT i, hex(zeroblob(500000)), mid, mod, usn, tags, 'a', 0, 0, 0, ''
+                    FROM n, (SELECT * FROM notes LIMIT 1)
+                    """,
+                )
+            }
+        reasonFor(longGuids) shouldContain "damaged"
+
+        val hiddenNames =
+            changedCurrentDatabase { db ->
+                db.execSQL("DROP INDEX idx_decks_name")
+                db.execSQL(
+                    """
+                    WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 30)
+                    INSERT INTO decks SELECT i, 'a' || char(0) || hex(zeroblob(250000)), 0, 0, x'', x'' FROM n
+                    """,
+                )
+            }
+        reasonFor(hiddenNames) shouldContain "too large"
+
+        val template = """{"qfmt":"","afmt":""}"""
+        val templates = "[" + "$template,".repeat(600_000) + template + "]"
+        val manyTemplates =
+            changedDatabase { db ->
+                db.execSQL("UPDATE col SET models = ?", arrayOf("""{"1":{"name":"a","flds":[],"tmpls":$templates}}"""))
+            }
+        reasonFor(manyTemplates) shouldContain "too large"
+
+        val names = (1..300_000).joinToString(",", "{", "}") { "\"$it\":\"$it\"" }
+        val manyNames = zipOf(entries(fixture("legacy.apkg")) + ("media" to names.toByteArray()))
+        read(manyNames) { it.openMedia("7") shouldBe null }
+    }
+
+    @Test
+    fun `refuses columns that SQLite computes`() {
+        val file =
+            changedDatabase { db ->
+                db.execSQL("DROP TABLE revlog")
+                db.execSQL("CREATE TABLE revlog (id, cid, type, ease AS (length(hex(zeroblob(400000000)))))")
+                db.execSQL("INSERT INTO revlog SELECT 1, id, 1 FROM cards")
             }
         reasonFor(file) shouldContain "damaged"
     }

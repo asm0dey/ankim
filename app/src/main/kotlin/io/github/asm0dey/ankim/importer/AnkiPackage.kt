@@ -90,6 +90,7 @@ class AnkiPackage private constructor(
                 for (row in page) {
                     val noteCards = cards[row.id] ?: continue
                     val fieldCount = fieldCounts[row.typeId] ?: throw BadDeckFile(DAMAGED)
+                    if (row.fields.count { it == LEVEL } > fieldCount + MAX_EXTRA_FIELDS) throw BadDeckFile(DAMAGED)
                     val fields = row.fields.split(LEVEL)
                     yield(AnkiNote(row.guid, row.typeId, fields + List(maxOf(0, fieldCount - fields.size)) { "" }, noteCards))
                 }
@@ -170,8 +171,12 @@ private const val MAX_PAGE_REVIEWS = 1_000_000
 private const val PAGE_NOTES = 500
 private const val PAGE_CHARS = 1_000_000
 
-/** Longer texts might not fit into Android's 2 MB cursor window, at up to 4 bytes per character. */
-private const val CURSOR_CHARS = 200_000
+/** Longer texts might not fit into Android's 2 MB cursor window. */
+private const val CURSOR_BYTES = 800_000
+
+/** Anki's own guids have 10 characters. */
+private const val MAX_GUID_BYTES = 1000
+private const val MAX_EXTRA_FIELDS = 100
 private const val CHUNK_BYTES = 1 shl 20
 
 private const val MILLIS_PER_DAY = 86_400_000.0
@@ -285,11 +290,22 @@ private fun ZipFile.media(isCurrent: Boolean): Map<String, String> {
     val list = unpack("media", isCurrent, MAX_LIST, TOO_LARGE)?.use { it.readBytes() } ?: return emptyMap()
     return buildMap {
         if (isCurrent) {
-            list.decode<MediaEntries>().entries.forEachIndexed { index, entry -> put(entry.name, "$index") }
+            list.decode<MediaEntries>().entries.forEachIndexed { index, entry -> putMedia(this, entry.name, "$index") }
         } else {
-            list.json().forEachKey { put(nextString(), it) }
+            list.json().forEachKey { putMedia(this@buildMap, nextString(), it) }
         }
     }
+}
+
+/** Keeps only names of files that are really there, and no more names than files. */
+private fun ZipFile.putMedia(
+    media: MutableMap<String, String>,
+    name: String,
+    entryName: String,
+) {
+    if (getEntry(entryName) == null) return
+    media[name] = entryName
+    if (media.size > size()) throw BadDeckFile(DAMAGED)
 }
 
 private fun ByteArray.json() = JsonReader(inputStream().reader())
@@ -303,7 +319,10 @@ private inline fun JsonReader.forEachKey(block: JsonReader.(String) -> Unit) {
 private inline fun <T> JsonReader.list(element: JsonReader.() -> T): List<T> =
     buildList {
         beginArray()
-        while (hasNext()) add(element())
+        while (hasNext()) {
+            add(element())
+            if (size > MAX_ROWS) throw BadDeckFile(TOO_LARGE)
+        }
         endArray()
     }
 
@@ -335,12 +354,22 @@ private fun SQLiteDatabase.value(
     return bytes.toByteArray()
 }
 
+private val computedColumn = Regex("""\bAS\s*(\(|/\*|--)""", RegexOption.IGNORE_CASE)
+
 /** Tells whether decks and note types have tables of their own, as in current files. */
 private fun SQLiteDatabase.checkTables(): Boolean {
+    val always = listOf("col", "notes", "cards", "revlog")
+    val current = listOf("notetypes", "fields", "templates", "decks")
+    val names = (always + current).joinToString { "'$it'" }
     // A view could be an endless query, so only real tables will do. Those have a root page.
-    val tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND rootpage > 0") { it.getString(0) }
-    if (!tables.containsAll(listOf("col", "notes", "cards", "revlog"))) throw BadDeckFile(DAMAGED)
-    return tables.containsAll(listOf("notetypes", "fields", "templates", "decks"))
+    val tables =
+        rows("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND rootpage > 0 AND name IN ($names)") {
+            // A computed column can make gigabytes out of nothing.
+            if (computedColumn in it.getString(1)) throw BadDeckFile(DAMAGED)
+            it.getString(0)
+        }
+    if (!tables.containsAll(always)) throw BadDeckFile(DAMAGED)
+    return tables.containsAll(current)
 }
 
 // Android doesn't have the `unicase` collation that the names in these tables use. An index on a name would need it,
@@ -350,7 +379,7 @@ private fun SQLiteDatabase.checkSize(
     table: String,
     column: String,
 ) {
-    val size = rows("SELECT total(length($column)) FROM $table NOT INDEXED", limit = 1) { it.getLong(0) }.single()
+    val size = rows("SELECT total(length(CAST($column AS BLOB))) FROM $table NOT INDEXED", limit = 1) { it.getLong(0) }.single()
     if (size > MAX_LIST) throw BadDeckFile(TOO_LARGE)
 }
 
@@ -382,11 +411,17 @@ private fun SQLiteDatabase.oldDeckNames(): Map<Long, String> =
     buildMap {
         value("decks", "col").json().forEachKey { id ->
             forEachKey { key -> if (key == "name") put(id.toLong(), nextString()) else skipValue() }
+            if (size > MAX_ROWS) throw BadDeckFile(TOO_LARGE)
         }
     }
 
 private fun SQLiteDatabase.oldNoteTypes(): List<AnkiNoteType> =
-    buildList { value("models", "col").json().forEachKey { add(oldNoteType(it.toLong())) } }
+    buildList {
+        value("models", "col").json().forEachKey {
+            add(oldNoteType(it.toLong()))
+            if (size > MAX_ROWS) throw BadDeckFile(TOO_LARGE)
+        }
+    }
 
 private fun JsonReader.oldNoteType(id: Long): AnkiNoteType {
     var name = ""
@@ -433,15 +468,21 @@ private class NoteRow(
 /** The next notes after the one with the id [after], fewer than [PAGE_NOTES] when they are long. */
 private fun SQLiteDatabase.notePage(after: Long): List<NoteRow> {
     val sql =
-        "SELECT id, guid, mid, CASE WHEN length(flds) <= $CURSOR_CHARS THEN flds END FROM notes " +
+        "SELECT id, CASE WHEN length(CAST(guid AS BLOB)) <= $MAX_GUID_BYTES THEN guid END, mid, " +
+            "CASE WHEN length(CAST(flds AS BLOB)) <= $CURSOR_BYTES THEN flds END FROM notes " +
             "WHERE id > $after ORDER BY id LIMIT $PAGE_NOTES"
     return rawQuery(sql, null).use { cursor ->
         buildList {
             var chars = 0
+            var previous = after
             while (chars < PAGE_CHARS && cursor.moveToNext()) {
                 val id = cursor.getLong(0)
+                // The file declares its own columns, so an id can be a text or a fraction. Paging would never end.
+                if (id <= previous) throw BadDeckFile(DAMAGED)
+                previous = id
+                val guid = cursor.getString(1) ?: throw BadDeckFile(DAMAGED)
                 val fields = cursor.getString(3) ?: value("flds", "notes WHERE id = $id").decodeToString()
-                add(NoteRow(id, cursor.getString(1), cursor.getLong(2), fields))
+                add(NoteRow(id, guid, cursor.getLong(2), fields))
                 chars += fields.length
             }
         }
@@ -455,6 +496,9 @@ private fun SQLiteDatabase.cards(
     deckIds: Set<Long>,
 ): Map<Long, List<AnkiCard>> {
     val range = "nid BETWEEN $first AND $last"
+    // Before the reviews, because each card with reviews takes far more memory than a review.
+    val count = rows("SELECT count(*) FROM cards WHERE $range", limit = 1) { it.getLong(0) }.single()
+    if (count > MAX_ROWS) throw BadDeckFile(TOO_LARGE)
     val histories = HashMap<Long, MutableList<PastReview>>()
     val lastReviews = HashMap<Long, Long>()
     // Ease 0 and the types from 4 up are cards moved or reset by hand, not reviews.
@@ -465,6 +509,8 @@ private fun SQLiteDatabase.cards(
         val card = it.getLong(0)
         val at = it.getLong(1)
         val previous = lastReviews.put(card, at) ?: at
+        // Sorted, so only a time that isn't a whole number can go back.
+        if (at < previous) throw BadDeckFile(DAMAGED)
         val days = (at.toDouble() - previous.toDouble()) / MILLIS_PER_DAY
         histories.getOrPut(card, ::mutableListOf) += PastReview(it.getInt(2), days.toFloat())
     }
