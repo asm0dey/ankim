@@ -12,7 +12,9 @@ private fun load(
     secondsPerAnswer: Float = 12f,
     minutesPerDay: Float = 15f,
     dueCount: Int = 0,
-) = Load(secondsPerAnswer, minutesPerDay, dueCount, newToday = 0)
+    plannedPerDay: Float = 0f,
+    startedPerDay: Float = 0f,
+) = Load(secondsPerAnswer, minutesPerDay, dueCount, newToday = 0, plannedPerDay, startedPerDay)
 
 private fun track(
     id: Int,
@@ -121,6 +123,38 @@ class SessionPlannerSpec :
             test("are made up for later in the day") {
                 ids(pickTracks(emptyList(), newItems + followUps, emptyList(), 20, newLeft = 5, ahead = 4, followUpFirst = false)) shouldBe
                     listOf(100, 101, 102, 103, 0)
+            }
+        }
+
+        context("the limit for new items") {
+            fun limit(
+                planned: Float = 0f,
+                started: Float = 0f,
+                minutes: Float = 15f,
+                target: Int = 15,
+            ) = newItemLimit(load(minutesPerDay = minutes, plannedPerDay = planned, startedPerDay = started), target)
+
+            test("rises by a quarter above what was started lately, but doesn't fall below the usual one") {
+                limit(started = 0f) shouldBe 9
+                limit(started = 4f) shouldBe 9
+                limit(started = 8f) shouldBe 10
+                limit(started = 12f) shouldBe 15
+            }
+            test("never takes more than the room that reviews leave") {
+                // 75 answers a day, and 4 for each new track.
+                limit(started = 40f) shouldBe 18
+                limit(planned = 35f, started = 40f) shouldBe 10
+                limit(planned = 52f) shouldBe 5
+            }
+            test("is at least 1") {
+                limit(planned = 74f) shouldBe 1
+                limit(planned = 500f) shouldBe 1
+                limit(minutes = 0f) shouldBe 1
+            }
+            test("follows the minutes studied, up to the chosen ones") {
+                limit(minutes = 5f) shouldBe 3
+                limit(minutes = 60f) shouldBe 9
+                limit(minutes = 60f, target = 30) shouldBe 18
             }
         }
 

@@ -12,7 +12,9 @@ import io.github.asm0dey.ankim.data.TrackKind
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.fsrs.Rating.AGAIN
+import io.github.asm0dey.ankim.fsrs.Rating.EASY
 import io.github.asm0dey.ankim.fsrs.Rating.GOOD
+import io.github.asm0dey.ankim.kurt.studyDay
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -22,6 +24,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -103,7 +106,7 @@ class SessionRunnerTest {
             // The only one left may come right again.
             runner.wrong().trackId shouldBe first.trackId
             val end = runner.right()
-            end shouldBe SessionState(null, null, 3, 3)
+            end shouldBe SessionState(null, null, 3, 3, canKnow = false)
 
             dao.reviews(first.trackId).map { it.rating } shouldContainExactly listOf(AGAIN, AGAIN, GOOD)
             val track = dao.studyTracks(listOf(first.trackId)).single().track
@@ -290,7 +293,7 @@ class SessionRunnerTest {
             runner.finishAll(runner.startOrResume(Mode.PRACTICE))
 
             // The app can be killed right before finishing.
-            study.runner().startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, start.total, start.total)
+            study.runner().startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, start.total, start.total, canKnow = false)
             val end = runner.finish()
             end.growth.grew.shouldBeTrue()
             end.growth.after.length shouldBe 1
@@ -321,7 +324,7 @@ class SessionRunnerTest {
     fun `an empty session can't be finished, and makes way for the first deck`() =
         runBlocking<Unit> {
             val runner = study.runner()
-            runner.startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, 0, 0)
+            runner.startOrResume(Mode.PRACTICE) shouldBe SessionState(null, null, 0, 0, canKnow = false)
             shouldThrow<IllegalStateException> { runner.finish() }
             dao.kurt().shouldBeNull()
 
@@ -607,5 +610,271 @@ class SessionRunnerTest {
             // Sessions keep their size, and so there is time for new items until the end.
             new.takeLast(7).sum() shouldBeGreaterThan 13
             dao.kurt()?.length shouldBe 60
+        }
+
+    /** A track that is due again long after the item was known. */
+    private fun Track.shouldBeKnown(at: Long) {
+        lastReviewAt shouldBe at
+        startedAt shouldBe at
+        s90.toDouble() shouldBeGreaterThan 50.0
+        (dueAt.shouldNotBeNull() - at) / DAY.toDouble() shouldBe (54.0 plusOrMinus 12.0)
+    }
+
+    @Test
+    fun `a known item comes back in months, and another one takes its place`() =
+        runBlocking<Unit> {
+            val deck = study.deck("A")
+            val extras = listOf(Extra("Article", "das", articles), Extra("Plural", "-e", emptyList()))
+            repeat(30) { at ->
+                study.word(deck, "word$at", at, extras, Gap("[…] $at", "word$at", null, null, null)) {
+                    if (it.field == "Plural") it.copy(removed = true) else it
+                }
+            }
+            val runner = study.runner()
+            val first = runner.startOrResume(Mode.PRACTICE)
+            first.canKnow.shouldBeTrue()
+            val item = first.item.shouldNotBeNull()
+
+            val second = runner.know()
+
+            second.done to second.total shouldBe (0 to 9)
+            // The next one after the nine of the session.
+            second.item.shouldNotBeNull().position shouldBe 9
+            val (removed, known) = dao.tracks(item.id).partition { it.removed }
+            known.map { it.kind } shouldContainExactly listOf(TrackKind.UNDERSTAND, TrackKind.RECALL, TrackKind.FIELD, TrackKind.GAP)
+            known.forEach { it.shouldBeKnown(now) }
+            known.map { it.dueAt }.toSet() shouldHaveSize 4
+            known.flatMap { dao.reviews(it.id) }.map { it.rating } shouldBe List(4) { EASY }
+            removed.single().lastReviewAt.shouldBeNull()
+
+            study.runner().startOrResume(Mode.PRACTICE) shouldBe second
+        }
+
+    @Test
+    fun `known items leave the limit, the time for an answer and the score alone`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 60)
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE)
+            repeat(25) { runner.know().total shouldBe 9 }
+
+            dao.startedSince(0) shouldBe Started(0, 0)
+            dao.lastStarts().shouldBeEmpty()
+            dao.lastDurations(200).shouldBeEmpty()
+
+            runner.finishAll(runner.switchMode(Mode.PRACTICE)) shouldHaveSize 9
+            runner.finish().run { answered to missed } shouldBe (9 to 0)
+            dao.startedSince(0) shouldBe Started(9, 0)
+            dao.lastDurations(200) shouldHaveSize 9
+        }
+
+    @Test
+    fun `two taps on I know this count once`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 20)
+            val runner = study.runner()
+            val item = runner.startOrResume(Mode.PRACTICE).item.shouldNotBeNull()
+
+            val states = withContext(Dispatchers.Default) { List(2) { async { runner.know() } }.awaitAll() }
+
+            states[0] shouldBe states[1]
+            (1..20L).sumOf { dao.tracks(it).count { track -> track.startedAt != null } } shouldBe dao.tracks(item.id).size
+        }
+
+    @Test
+    fun `an item can only be known before its first answer`() =
+        runBlocking<Unit> {
+            val deck = study.deck("A")
+            // The deck file had a history for one of its tracks.
+            study.word(deck, "imported") { if (it.kind == TrackKind.RECALL) it.studied(late = -5).copy(imported = true) else it }
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE).canKnow.shouldBeFalse()
+            runner.right()
+            runner.right().exercise.shouldBeNull()
+            runner.finish()
+
+            study.word(deck, "new", 1)
+            var state = runner.startOrResume(Mode.PRACTICE)
+            while (!state.canKnow && state.exercise != null) state = runner.right()
+            val id = state.trackId
+            state = runner.wrong()
+            while (state.trackId != id) state = runner.right()
+            state.canKnow.shouldBeFalse()
+            runner.know() shouldBe state
+            dao.reviews(id).map { it.rating } shouldBe listOf(AGAIN)
+            shouldThrow<IllegalArgumentException> { runner.answer(EASY, 1) }
+        }
+
+    @Test
+    fun `a session of nothing but known items can be finished`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 2)
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE).total shouldBe 2
+            runner.know().run { done to total } shouldBe (0 to 1)
+            val end = runner.know()
+            end shouldBe SessionState(null, null, 0, 0, canKnow = false)
+
+            // Also after a restart.
+            val again = study.runner()
+            again.startOrResume(Mode.PRACTICE) shouldBe end
+            again.finish().run { Triple(growth.grew, answered, missed) } shouldBe Triple(true, 0, 0)
+        }
+
+    @Test
+    fun `the item that takes the place is from the same deck, and never looks like one of the session`() =
+        runBlocking<Unit> {
+            val big = study.deck("Big")
+            val small = study.deck("Small")
+            repeat(6) { study.word(big, "big$it", it) }
+            // The next in the deck looks like one that was done, and the one after like one that is left.
+            listOf("big0", "big2", "big6").forEachIndexed { at, front -> study.word(big, front, 6 + at) }
+            repeat(9) { study.word(small, "small$it", it) }
+            val runner = study.runner()
+            // 5 from the big deck and 4 from the small one.
+            runner
+                .startOrResume(Mode.PRACTICE)
+                .item
+                .shouldNotBeNull()
+                .front shouldBe "big0"
+            runner.right()
+            runner
+                .right()
+                .item
+                .shouldNotBeNull()
+                .front shouldBe "big1"
+
+            runner
+                .know()
+                .item
+                .shouldNotBeNull()
+                .front shouldBe "big5"
+            runner
+                .know()
+                .item
+                .shouldNotBeNull()
+                .front shouldBe "big6"
+            // Nothing is left in the big one.
+            runner
+                .know()
+                .item
+                .shouldNotBeNull()
+                .front shouldBe "small4"
+        }
+
+    @Test
+    fun `if one track of a known item can't be saved, none is`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 3)
+            val runner = study.runner()
+            val item = runner.startOrResume(Mode.PRACTICE).item.shouldNotBeNull()
+            val before = dao.tracks(item.id)
+            val session = dao.lastSession()
+            study.db.openHelper.writableDatabase
+                .execSQL(
+                    "CREATE TRIGGER broken BEFORE INSERT ON Review WHEN NEW.trackId = ${before.last().id} BEGIN SELECT RAISE(ABORT, 'no'); END",
+                )
+
+            shouldThrow<Exception> { runner.know() }
+
+            dao.tracks(item.id) shouldBe before
+            dao.reviews(before.first().id).shouldBeEmpty()
+            dao.lastSession() shouldBe session
+        }
+
+    @Test
+    fun `a known track that is wrong later goes on like any other`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 1)
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE)
+            runner.know()
+            runner.finish()
+            clock.pass(Duration.ofDays(70))
+
+            val state = runner.startOrResume(Mode.PRACTICE)
+            state.canKnow.shouldBeFalse()
+            runner.wrong()
+            runner.right()
+
+            val track = dao.studyTracks(listOf(state.trackId)).single().track
+            track.dueAt.shouldNotBeNull() shouldBeLessThan now + 40 * DAY
+            dao.reviews(track.id).map { it.rating } shouldBe listOf(EASY, AGAIN, GOOD)
+            // It was started when it was marked as known, not now.
+            dao.startedSince(now - DAY) shouldBe Started(0, 0)
+        }
+
+    @Test
+    fun `the load counts what is planned, and what was started on days with answers`() =
+        runBlocking<Unit> {
+            val runner = study.runner()
+
+            /** A day with a deck of its own, so that nothing else can be started. */
+            suspend fun day(
+                count: Int,
+                study: suspend (SessionState) -> Unit,
+            ) {
+                val deck = this@SessionRunnerTest.study.deck("$count")
+                this@SessionRunnerTest.study.words(deck, count)
+                study(runner.startOrResume(Mode.PRACTICE))
+                runner.finish()
+                clock.now = Instant.ofEpochMilli(now - now % DAY + DAY + DAY * 3 / 4)
+            }
+
+            suspend fun perDay(days: Int) = dao.startedPerDay(studyDay(clock.instant(), clock.zone).toEpochDay(), days)
+            perDay(7) shouldBe 0f
+            day(6) { runner.finishAll(it) }
+            perDay(7) shouldBe 6f
+            // Days without answers don't count, and neither do known items.
+            clock.pass(Duration.ofDays(1))
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Deck SET enabled = 0")
+            day(3) { state -> repeat(3) { runner.know() } }
+            perDay(7) shouldBe 6f
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Deck SET enabled = 0")
+            day(2) { runner.finishAll(it) }
+            perDay(7) shouldBe 4f
+            perDay(1) shouldBe 2f
+
+            study.db.openHelper.writableDatabase
+                .execSQL("UPDATE Deck SET enabled = 1")
+            // The known ones come much later.
+            dao.plannedReviews(now) shouldBe dao.dueTracks(now).size
+            dao.plannedReviews(now + 14 * DAY) shouldBe 8
+            dao.plannedReviews(now + 80 * DAY) shouldBe 8 + 6
+        }
+
+    @Test
+    fun `many reviews in the next days leave less room for new items`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 600) { if (it.kind == TrackKind.UNDERSTAND) it.studied(late = -5).copy(imported = true) else it }
+            val runner = study.runner()
+            repeat(4) {
+                runner.finishAll(runner.startOrResume(Mode.FLIP))
+                runner.finish()
+            }
+            // 75 answers a day without 600 / 14, and 4 for each new track.
+            dao.startedSince(0) shouldBe Started(0, 8)
+        }
+
+    @Test
+    fun `good results bring more new items, but not in the first week`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 900)
+            val runner = study.runner()
+            val started =
+                List(21) {
+                    val dayStart = now
+                    repeat(4) {
+                        runner.finishAll(runner.startOrResume(Mode.FLIP))
+                        runner.finish()
+                    }
+                    clock.now = Instant.ofEpochMilli(dayStart + DAY)
+                    dao.startedSince(dayStart).run { newItems + followUps }
+                }
+            started.take(7) shouldBe List(7) { 9 }
+            started[7] shouldBe 11
+            started.drop(14).average() shouldBeGreaterThan 11.0
         }
 }

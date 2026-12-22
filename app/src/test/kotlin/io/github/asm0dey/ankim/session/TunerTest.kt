@@ -7,6 +7,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Review
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
@@ -17,6 +18,7 @@ import io.github.asm0dey.ankim.fsrs.Rating
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -63,7 +65,7 @@ class TunerTest {
             listOf(0, 3 + at % 5, 12, 13).zip(ratings) { day, rating ->
                 val time = start + day * DAY
                 val days = track.lastReviewAt?.let { daysBetween(it, time) } ?: 0f
-                track = track.after(Fsrs().next(track.memory, days, rating), time).copy(startedAt = start)
+                track = track.after(Fsrs().next(track.memory, days, rating), time, rating).copy(startedAt = start)
                 dao.recordAnswer(Review(trackId = track.id, at = time, rating = rating, durationMs = 1, sessionId = 1), track)
             }
         }
@@ -224,5 +226,24 @@ class TunerTest {
                     .single()
             info.constraints.requiresCharging() shouldBe true
             info.constraints.requiresDeviceIdle() shouldBe false
+        }
+
+    @Test
+    fun `known words don't make up the 400 reviews, and don't all come back on one day after tuning`() =
+        runBlocking<Unit> {
+            study.words(study.deck("Known"), 100)
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE)
+            repeat(100) { runner.know() }
+            answers(99)
+            tuner().run()
+            runs shouldBe 0
+
+            answers(1)
+            tuner().run()
+            runs shouldBe 1
+            val known = dao.tunableTracks().filter { dao.reviews(it.id).last().rating == Rating.EASY }
+            known shouldHaveSize 200
+            known.map { it.dueAt!! / DAY }.toSet().size shouldBeGreaterThan 5
         }
 }

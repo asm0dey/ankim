@@ -13,6 +13,9 @@ enum class Rating(
     AGAIN(1),
     HARD(2),
     GOOD(3),
+
+    /** Only for an item that the user knew before studying it here. */
+    EASY(4),
 }
 
 /** [s90] is the number of days until recall drops to 90%. */

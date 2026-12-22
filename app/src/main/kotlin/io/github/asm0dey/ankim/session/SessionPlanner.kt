@@ -21,6 +21,12 @@ private const val MAX_SIZE = 40
 private const val NEW_ITEMS = 9
 private const val NEW_ITEMS_MINUTES = 15
 
+/** What a new track costs in its first weeks. */
+private const val ANSWERS_PER_START = 4
+
+/** How fast the limit may rise above what was started lately. */
+private const val RISE = 1.25f
+
 /** Places that due tracks leave to new ones. */
 private const val NEW_PLACES = 5
 
@@ -31,6 +37,10 @@ data class Load(
     val dueCount: Int,
     /** Tracks studied for the first time today. */
     val newToday: Int,
+    /** Reviews that are due in the next days, on average. */
+    val plannedPerDay: Float,
+    /** Tracks started on the last days with answers, on average. 0 in the first days. */
+    val startedPerDay: Float,
 )
 
 /** [recall] is the probability that the user still knows the answer. */
@@ -59,11 +69,19 @@ fun secondsPerAnswer(durationsMs: List<Long>): Float {
 
 fun sessionSize(load: Load): Int = (SESSION_SECONDS / load.secondsPerAnswer).toInt().coerceIn(MIN_SIZE, MAX_SIZE)
 
-/** How many tracks may be started in a day. [target] is the chosen number of minutes. */
+/**
+ * How many tracks may be started in a day. [target] is the chosen number of minutes. Whoever remembers well has fewer reviews,
+ * and so gets more.
+ */
 fun newItemLimit(
     load: Load,
     target: Int,
-): Int = (NEW_ITEMS * load.minutesPerDay.coerceAtMost(target.toFloat()) / NEW_ITEMS_MINUTES).roundToInt().coerceAtLeast(1)
+): Int {
+    val minutes = load.minutesPerDay.coerceAtMost(target.toFloat())
+    val room = (minutes * 60 / load.secondsPerAnswer - load.plannedPerDay) / ANSWERS_PER_START
+    val wanted = maxOf(NEW_ITEMS * minutes / NEW_ITEMS_MINUTES, RISE * load.startedPerDay)
+    return minOf(wanted.roundToInt(), room.toInt()).coerceAtLeast(1)
+}
 
 /** Whether the reviews that wait leave no time for new items. [paused] is the last result. */
 fun pauseNewItems(

@@ -49,7 +49,7 @@ data class LastStart(
     val at: Long,
 )
 
-/** Both count tracks. [missed] are those that were wrong at least once. */
+/** Both count tracks, without those of known items. [missed] are those that were wrong at least once. */
 data class Score(
     val answered: Int,
     val missed: Int,
@@ -64,6 +64,12 @@ data class GivenAnswer(
 /** Of a Track with its Item. The gap of a gap card is the card itself. */
 private const val IS_FOLLOW_UP = "(Track.kind IN ('RECALL', 'FIELD') OR (Track.kind = 'GAP' AND Item.kind = 'WORD'))"
 
+/**
+ * Whether a Track was started here to learn it. Without those that began in another app, and those of items that the user knew
+ * already.
+ */
+private const val IS_LEARNED = "(NOT Track.imported AND Track.id NOT IN (SELECT trackId FROM Review WHERE rating = 'EASY'))"
+
 /** The tracks of enabled decks that weren't removed and whose item still has their gap. To be continued with AND. */
 private const val STUDY_TRACKS = """
     SELECT Track.*, Item.deckId, Deck.language, Item.front, $IS_FOLLOW_UP AS isFollowUp,
@@ -72,6 +78,12 @@ private const val STUDY_TRACKS = """
     JOIN Item ON Item.id = Track.itemId
     JOIN Deck ON Deck.id = Item.deckId
     WHERE Deck.enabled AND NOT Track.removed AND (Track.kind != 'GAP' OR Item.gap_sentence IS NOT NULL)
+"""
+
+/** For [AnkimDao.freshTracks]. To be continued with AND. */
+private const val FRESH_TRACKS = """
+    $STUDY_TRACKS AND Track.startedAt IS NULL AND Track.queuedAt IS NOT NULL
+    AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND NOT imported)
 """
 
 @Dao
@@ -104,14 +116,30 @@ abstract class AnkimDao {
     abstract suspend fun earlyTracks(now: Long): List<StudyTrack>
 
     /** Queued tracks that were never studied, without those of items that already began one since [dayStart]. */
+    @Query("$FRESH_TRACKS ORDER BY Item.position, Track.id")
+    abstract suspend fun freshTracks(dayStart: Long): List<StudyTrack>
+
+    /**
+     * The first track of the next new item that looks like none of the session, whose open tracks are [left]. From another
+     * deck only if [deckId] has none.
+     */
     @Query(
         """
-        $STUDY_TRACKS AND Track.startedAt IS NULL AND Track.queuedAt IS NOT NULL
-        AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND NOT imported)
-        ORDER BY Item.position, Track.id
+        SELECT id FROM (
+            $FRESH_TRACKS AND NOT $IS_FOLLOW_UP AND Item.front NOT IN (
+                SELECT Item.front FROM Item JOIN Track ON Track.itemId = Item.id
+                WHERE Track.id IN (:left) OR Track.id IN (SELECT trackId FROM Review WHERE sessionId = :sessionId)
+            )
+            ORDER BY Item.deckId != :deckId, Item.deckId, Item.position, Track.id LIMIT 1
+        )
         """,
     )
-    abstract suspend fun freshTracks(dayStart: Long): List<StudyTrack>
+    abstract suspend fun anotherNewTrack(
+        dayStart: Long,
+        deckId: Long,
+        sessionId: Long,
+        left: List<Long>,
+    ): Long?
 
     /** Those of the tracks that can still be studied, in any order. */
     @Query("$STUDY_TRACKS AND Track.id IN (:ids)")
@@ -138,7 +166,7 @@ abstract class AnkimDao {
         """
         SELECT Item.deckId, $IS_FOLLOW_UP AS isFollowUp, max(Track.startedAt) AS at
         FROM Track JOIN Item ON Item.id = Track.itemId
-        WHERE Track.startedAt < :before AND NOT Track.imported GROUP BY Item.deckId, isFollowUp
+        WHERE Track.startedAt < :before AND $IS_LEARNED GROUP BY Item.deckId, isFollowUp
         """,
     )
     abstract suspend fun lastStarts(before: Long = Long.MAX_VALUE): List<LastStart>
@@ -147,10 +175,31 @@ abstract class AnkimDao {
         """
         SELECT coalesce(sum(NOT $IS_FOLLOW_UP), 0) AS newItems, coalesce(sum($IS_FOLLOW_UP), 0) AS followUps
         FROM Track JOIN Item ON Item.id = Track.itemId
-        WHERE Track.startedAt >= :since AND NOT Track.imported
+        WHERE Track.startedAt >= :since AND $IS_LEARNED
         """,
     )
     abstract suspend fun startedSince(since: Long): Started
+
+    /** How many tracks were started on each of the last [days] before [today] that have answers. 0 without any. */
+    @Query(
+        """
+        WITH Answer AS (
+            SELECT Review.trackId, Session.day, Review.at = Track.startedAt AND NOT Track.imported AS isFirst
+            FROM Review JOIN Session ON Session.id = Review.sessionId JOIN Track ON Track.id = Review.trackId
+            WHERE Session.day < :today AND Review.rating != 'EASY'
+        ), Day AS (SELECT DISTINCT day FROM Answer ORDER BY day DESC LIMIT :days)
+        SELECT coalesce(count(DISTINCT CASE WHEN isFirst THEN trackId END) * 1.0 / count(DISTINCT day), 0)
+        FROM Answer WHERE day IN (SELECT day FROM Day)
+        """,
+    )
+    abstract suspend fun startedPerDay(
+        today: Long,
+        days: Int,
+    ): Float
+
+    /** How many tracks are due then, those that wait already included. */
+    @Query("SELECT count(*) FROM ($STUDY_TRACKS AND Track.dueAt <= :until)")
+    abstract suspend fun plannedReviews(until: Long): Int
 
     /** The words of a deck, as wrong options are made from them: without media, notes and gaps. */
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
@@ -175,7 +224,7 @@ abstract class AnkimDao {
     @Query(
         """
         SELECT count(DISTINCT trackId) AS answered, count(DISTINCT CASE rating WHEN 'AGAIN' THEN trackId END) AS missed
-        FROM Review WHERE sessionId = :sessionId
+        FROM Review WHERE sessionId = :sessionId AND rating != 'EASY'
         """,
     )
     abstract suspend fun score(sessionId: Long): Score
@@ -190,8 +239,8 @@ abstract class AnkimDao {
     @Query("SELECT at FROM Review ORDER BY id LIMIT 1")
     abstract suspend fun firstReviewAt(): Long?
 
-    /** The latest first. */
-    @Query("SELECT durationMs FROM Review ORDER BY id DESC LIMIT :count")
+    /** The latest first, without those for known items, which take no time. */
+    @Query("SELECT durationMs FROM Review WHERE rating != 'EASY' ORDER BY id DESC LIMIT :count")
     abstract suspend fun lastDurations(count: Int): List<Long>
 
     /** No answer counts for more than [longest]. */
@@ -204,7 +253,8 @@ abstract class AnkimDao {
 
     // For tuning. Tracks with an imported history are left out, because a part of their reviews isn't here.
 
-    @Query("SELECT count(*) FROM Review JOIN Track ON Track.id = Review.trackId WHERE NOT Track.imported")
+    /** Without those for known items: a hundred of them say nothing about how the user learns. */
+    @Query("SELECT count(*) FROM Review JOIN Track ON Track.id = Review.trackId WHERE NOT Track.imported AND rating != 'EASY'")
     abstract suspend fun tunableReviewCount(): Int
 
     /** Track by track, in the order in which the answers were given. */
@@ -298,6 +348,19 @@ abstract class AnkimDao {
         check(updateTrack(track) == 1) { "No track ${track.id}" }
         insertReview(review)
     }
+
+    /** All of them or none. */
+    @Transaction
+    open suspend fun recordAnswers(
+        reviews: List<Review>,
+        tracks: List<Track>,
+    ) {
+        updateTracks(tracks)
+        insertReviews(reviews)
+    }
+
+    @Insert
+    protected abstract suspend fun insertReviews(reviews: List<Review>)
 
     @Update
     protected abstract suspend fun updateTrack(track: Track): Int

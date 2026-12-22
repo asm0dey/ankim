@@ -71,6 +71,7 @@ pub extern "system" fn next<'local>(
             1 => states.again,
             2 => states.hard,
             3 => states.good,
+            4 => states.easy,
             _ => return Err(FSRSError::InvalidInput.into()),
         };
         scheduled(env, &fsrs, state.memory)

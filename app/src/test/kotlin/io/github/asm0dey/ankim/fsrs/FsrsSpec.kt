@@ -18,6 +18,11 @@ class FsrsSpec :
             s.intervalDays shouldBeAbout 4.7777247f
             s.s90 shouldBeAbout 4.7777247f
         }
+        test("first Easy on a new card comes back much later than Good") {
+            val easy = fsrs.next(null, 0f, Rating.EASY)
+            easy shouldBe fsrs.replay(listOf(PastReview(4, 0f)))
+            easy.intervalDays shouldBe (54f plusOrMinus 1f)
+        }
         test("part-days count: a second Good 0.01 days later") {
             val first = fsrs.next(null, 0f, Rating.GOOD)
             fsrs.next(first.memory, 0.01f, Rating.GOOD).intervalDays shouldBeAbout 10.59087f

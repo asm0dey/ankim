@@ -37,6 +37,11 @@ private const val MILLIS_PER_DAY = 86_400_000.0
 
 private const val FIRST_DAYS = 7
 private const val AVERAGE_DAYS = 14
+private const val PLANNED_DAYS = 14
+private const val STARTED_DAYS = 7
+
+/** By how much the due dates of known items differ, either way: a hundred of them shouldn't come back on one day. */
+private const val SPREAD = 0.2
 
 /** Without an [exercise] the session is over. Without a [total] there was nothing to study. */
 data class SessionState(
@@ -45,6 +50,8 @@ data class SessionState(
     /** How many tracks were answered right in the end. */
     val done: Int,
     val total: Int,
+    /** Whether [SessionRunner.know] is possible: none of the item's tracks was ever answered. */
+    val canKnow: Boolean,
 )
 
 /** [answered] and [missed] count tracks. [missed] are those that were wrong at least once. */
@@ -88,10 +95,10 @@ class SessionRunner(
                     val today = studyDay(now, clock.zone)
                     val last = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() }
                     val left = last?.let { load(it.copy(mode = mode)) }
-                    if (left != null && left.plan.total > 0) {
+                    if (left != null && left.plan.total + left.plan.known > 0) {
                         save(left)
                     } else {
-                        val plan = Plan(plan(now, today).map { it.id }, done = 0, answers = 0)
+                        val plan = Plan(plan(now, today).map { it.id }, done = 0, answers = 0, known = 0)
                         val session = Session(last?.id ?: 0, today.toEpochDay(), now.toEpochMilli(), null, mode, plan.toJson())
                         if (last == null) load(session.copy(id = dao.insertSession(session))) else save(load(session))
                     }
@@ -104,29 +111,56 @@ class SessionRunner(
             show(db.withTransaction { save(load(openSession().copy(mode = mode))) })
         }
 
-    /** Records nothing if the question on the screen was answered already, or can't be studied any more. */
     suspend fun answer(
         rating: Rating,
         durationMs: Long,
     ): SessionState {
+        require(rating != Rating.EASY) { "Known items go through know()" }
+        return onShown { current, next ->
+            val plan = current.plan
+            record(next.track, rating, durationMs, current.session.id)
+            val rest = plan.left.drop(1)
+            val isRight = rating != Rating.AGAIN
+            // At the end, so that it is only the next question when it is the last one.
+            val left = if (isRight) rest else rest + next.track.id
+            plan.copy(left = left, done = plan.done + if (isRight) 1 else 0, answers = plan.answers + 1)
+        }
+    }
+
+    /**
+     * The user knew this item before it was ever asked. It comes back in months, and another new item takes its place. Does
+     * nothing without [SessionState.canKnow].
+     */
+    suspend fun know(): SessionState =
+        onShown { current, next ->
+            val plan = current.plan
+            if (!current.canKnow) return@onShown plan
+            val now = clock.millis()
+            val result = fsrs().next(null, 0f, Rating.EASY)
+            val known = current.tracks.filter { !it.removed }.map { it.after(result, now, Rating.EASY).copy(startedAt = now) }
+            dao.recordAnswers(known.map { Review(0, it.id, now, Rating.EASY, durationMs = 0, current.session.id) }, known)
+            val rest = plan.left.drop(1)
+            val dayStart = studyDay(clock.instant(), clock.zone).startsAt(clock.zone).toEpochMilli()
+            val another = dao.anotherNewTrack(dayStart, next.deckId, current.session.id, rest)
+            plan.copy(left = listOfNotNull(another) + rest, answers = plan.answers + 1, known = plan.known + 1)
+        }
+
+    /**
+     * Changes the plan by an answer to the question on the screen. Records nothing if that was answered already, or can't be
+     * studied any more.
+     */
+    private suspend fun onShown(answer: suspend (Current, StudyTrack) -> Plan): SessionState {
         // Before waiting for the lock: a second tap is for the same question as the first.
         val question = checkNotNull(shown) { "No session was started" }
         return mutex.withLock {
             val next =
                 db.withTransaction {
                     val current = load(checkNotNull(dao.session(question.sessionId)))
-                    val plan = current.plan
-                    val track = current.track?.track
+                    val track = current.track
                     if (track == null || current.session.finishedAt != null || current.question != question) {
                         save(current)
                     } else {
-                        record(track, rating, durationMs, question.sessionId)
-                        val rest = plan.left.drop(1)
-                        val isRight = rating != Rating.AGAIN
-                        // At the end, so that it is only the next question when it is the last one.
-                        val left = if (isRight) rest else rest + track.id
-                        val after = Plan(left, plan.done + if (isRight) 1 else 0, plan.answers + 1)
-                        save(load(current.session.copy(plan = after.toJson())))
+                        save(load(current.session.copy(plan = answer(current, track).toJson())))
                     }
                 }
             show(next)
@@ -139,7 +173,7 @@ class SessionRunner(
             db.withTransaction {
                 val session = checkNotNull(dao.lastSession()) { "There is no session" }
                 val plan = load(session).plan
-                check(plan.done > 0) { "Nothing was studied" }
+                check(plan.done + plan.known > 0) { "Nothing was studied" }
                 val now = clock.instant()
                 val today = studyDay(now, clock.zone)
                 val kurt = dao.kurt()?.toKurt() ?: Kurt()
@@ -178,12 +212,15 @@ class SessionRunner(
 
         val due = dao.dueTracks(nowMs).withRecall()
         val started = dao.startedSince(dayStart)
+        val minutesPerDay = minutesPerDay(today)
         val load =
             Load(
                 secondsPerAnswer = secondsPerAnswer(dao.lastDurations(TIMED_ANSWERS)),
-                minutesPerDay = minutesPerDay(today) ?: target.toFloat(),
+                minutesPerDay = minutesPerDay ?: target.toFloat(),
                 dueCount = due.size,
                 newToday = started.newItems + started.followUps,
+                plannedPerDay = dao.plannedReviews(nowMs + PLANNED_DAYS * MILLIS_PER_DAY.toLong()) / PLANNED_DAYS.toFloat(),
+                startedPerDay = if (minutesPerDay == null) 0f else dao.startedPerDay(today.toEpochDay(), STARTED_DAYS),
             )
         val wasPaused = settings.newItemsPaused.first()
         val isPaused = pauseNewItems(wasPaused, load)
@@ -233,7 +270,11 @@ class SessionRunner(
         sessionId: Long,
     ) {
         val now = clock.millis()
-        val answered = track.after(fsrs().next(track.memory, track.elapsedDays(now), rating), now).copy(startedAt = track.startedAt ?: now)
+        val answered =
+            track.after(fsrs().next(track.memory, track.elapsedDays(now), rating), now, rating).copy(
+                startedAt =
+                    track.startedAt ?: now,
+            )
         dao.recordAnswer(Review(0, track.id, now, rating, durationMs.coerceAtLeast(0), sessionId), answered)
         if (track.kind == TrackKind.UNDERSTAND) dao.queueUnlocked(now, track.itemId)
     }
@@ -244,7 +285,8 @@ class SessionRunner(
         val tracks = dao.studyTracks(saved.left).filter { it.hasQuestion }.associateBy { it.track.id }
         val plan = saved.copy(left = saved.left.filter(tracks::containsKey))
         val track = plan.left.firstOrNull()?.let(tracks::getValue)
-        return Current(session, plan, track, track?.let { dao.item(it.track.itemId) })
+        val itemId = track?.track?.itemId ?: return Current(session, plan, null, null, emptyList())
+        return Current(session, plan, track, dao.item(itemId), dao.tracks(itemId))
     }
 
     private suspend fun save(current: Current): Current {
@@ -268,7 +310,7 @@ class SessionRunner(
                 }
             }
         shown = current.question
-        return SessionState(exercise, item, plan.done, plan.total)
+        return SessionState(exercise, item, plan.done, plan.total, current.canKnow)
     }
 }
 
@@ -285,7 +327,10 @@ private data class Current(
     /** What is asked next. */
     val track: StudyTrack?,
     val item: Item?,
+    /** All of the [item]. */
+    val tracks: List<Track>,
 ) {
+    val canKnow get() = item != null && tracks.all { it.lastReviewAt == null }
     val question get() = Question(session.id, plan.answers, track?.track?.id)
 }
 
@@ -295,6 +340,8 @@ private data class Plan(
     val left: List<Long>,
     val done: Int,
     val answers: Int,
+    /** Items that were marked as known, and so left the session. */
+    val known: Int,
 ) {
     val total get() = done + left.size
 
@@ -303,13 +350,14 @@ private data class Plan(
             .put("left", JSONArray(left))
             .put("done", done)
             .put("answers", answers)
+            .put("known", known)
             .toString()
 }
 
 private fun planFrom(json: String): Plan =
     JSONObject(json).run {
         val left = getJSONArray("left")
-        Plan(List(left.length(), left::getLong), getInt("done"), getInt("answers"))
+        Plan(List(left.length(), left::getLong), getInt("done"), getInt("answers"), getInt("known"))
     }
 
 /** Never negative, whatever happened to the clock. */
@@ -320,13 +368,17 @@ fun daysBetween(
 
 private fun Track.elapsedDays(now: Long) = lastReviewAt?.let { daysBetween(it, now) } ?: 0f
 
-/** The track after a review at [at] with this result. */
+/** The track after a review at [at] with this [rating] and result. */
 fun Track.after(
     result: Scheduled,
     at: Long,
-) = copy(
-    memory = result.memory,
-    s90 = result.s90,
-    lastReviewAt = at,
-    dueAt = at + (result.intervalDays * MILLIS_PER_DAY).toLong(),
-)
+    rating: Rating,
+): Track {
+    val factor = if (rating == Rating.EASY) 1 - SPREAD + 2 * SPREAD * Random(id).nextDouble() else 1.0
+    return copy(
+        memory = result.memory,
+        s90 = result.s90,
+        lastReviewAt = at,
+        dueAt = at + (result.intervalDays * factor * MILLIS_PER_DAY).toLong(),
+    )
+}

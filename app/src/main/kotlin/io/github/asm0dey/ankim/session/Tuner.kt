@@ -74,7 +74,7 @@ class Tuner(
                     check(result.s90.isFinite() && result.intervalDays.isFinite() && result.memory.stability.isFinite()) {
                         "The parameters give no usable memory"
                     }
-                    track.after(result, history.last().at)
+                    track.after(result, history.last().at, history.last().rating)
                 }
             dao.updateTracks(tracks)
             settings.setFsrsParameters(parameters)
