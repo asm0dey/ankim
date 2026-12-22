@@ -98,6 +98,7 @@ Exercises get harder as a track gets stronger, as in the table above.
 - **Grading (call):** wrong is Again. Right is Good. Right but with a small typo is Hard, for Understand and Recall only: where the form itself is asked, one letter is often the whole point (*den*, *dem*), so there it is wrong. The app assigns Easy only when the user presses "I know this" on a new card (decided): it then returns after about two months as a check, and doesn't use up the day's new items. Every answer is recorded, including repeats in the same session, because FSRS-7 models same-day reviews.
 - **Typed answers (call):** letter case, punctuation, text in brackets and words starting with `+` never matter, so *abbiegen* is right for *ab|biegen* and *denken an* for *denken an +Akk*. A missing accent or umlaut is wrong, with a note, because it can change the word. Comparison follows Unicode, not the rules of a language.
 - **Audio:** the deck's recording if there is one, otherwise Android's text-to-speech in the deck's language. With neither, listening exercises are not offered.
+- **Picture (call):** a card's picture is shown after the answer and on the back of a flip card, never before, because it can give the answer away.
 
 ### Flip
 
