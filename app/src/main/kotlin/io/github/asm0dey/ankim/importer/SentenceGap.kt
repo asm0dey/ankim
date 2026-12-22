@@ -2,6 +2,7 @@
 
 package io.github.asm0dey.ankim.importer
 
+import io.github.asm0dey.ankim.data.Extra
 import io.github.asm0dey.ankim.data.Gap
 import java.text.Normalizer
 
@@ -98,8 +99,7 @@ private class Example(
     companion object {
         fun of(item: DraftItem): Example? {
             if (item.front.length > MAX_ASKED) return null
-            val value =
-                item.extras.find { it.options.isNotEmpty() && item.front.startsWith("${it.value} ", ignoreCase = true) }?.value
+            val value = beforeWord(item.front, item.extras)?.value
             val word = item.front.drop(value?.length ?: 0).trim()
             if (token.findAll(word).count() != 1) return null
             val content = cleanField(item.example ?: return null)
@@ -113,6 +113,21 @@ private class Example(
             return Example(value, word, sentence, lines.getOrNull(1), content.audio, tokens, form)
         }
     }
+}
+
+/** The choice that a word is shown with, as in "der Kampf". */
+internal fun beforeWord(
+    front: String,
+    extras: List<Extra>,
+) = extras.find { it.options.isNotEmpty() && front.startsWith("${it.value} ", ignoreCase = true) }
+
+/** Whether two spellings, neither known to be the base form, can be forms of one word. */
+internal fun areForms(
+    one: String,
+    other: String,
+): Boolean {
+    val (short, long) = listOf(letters(one), letters(other)).sortedBy { it.length() }
+    return isForm(short, long)
 }
 
 private fun isForm(
