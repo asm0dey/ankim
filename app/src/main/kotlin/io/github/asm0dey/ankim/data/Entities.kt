@@ -7,6 +7,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import io.github.asm0dey.ankim.fsrs.Memory
 import io.github.asm0dey.ankim.fsrs.Rating
+import io.github.asm0dey.ankim.kurt.Kurt
+import java.time.LocalDate
 
 // Times are epoch milliseconds.
 
@@ -175,4 +177,14 @@ data class KurtRow(
     val cubes: Int,
     /** Epoch day. */
     val lastDay: Long?,
-)
+) {
+    constructor(kurt: Kurt) : this(
+        length = kurt.length,
+        streak = kurt.streak,
+        bestStreak = kurt.bestStreak,
+        cubes = kurt.cubes,
+        lastDay = kurt.lastDay?.toEpochDay(),
+    )
+
+    fun toKurt() = Kurt(length, streak, bestStreak, cubes, lastDay?.let(LocalDate::ofEpochDay))
+}

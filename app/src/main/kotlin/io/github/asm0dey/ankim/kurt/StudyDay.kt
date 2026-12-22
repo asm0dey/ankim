@@ -15,3 +15,6 @@ fun studyDay(
         .toLocalDateTime()
         .minusHours(4)
         .toLocalDate()
+
+/** The moment when this study day begins. */
+fun LocalDate.startsAt(zone: ZoneId): Instant = atTime(4, 0).atZone(zone).toInstant()

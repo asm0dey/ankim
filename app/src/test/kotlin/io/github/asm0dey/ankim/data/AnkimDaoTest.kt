@@ -118,13 +118,19 @@ class AnkimDaoTest {
             val (track) = tracks(item(), Track(kind = TrackKind.RECALL))
             val answered = track.copy(dueAt = 500, lastReviewAt = 100)
 
-            // The review's insert fails on its foreign key after the track was already updated.
+            val (other) = tracks(item("A2"), Track(kind = TrackKind.RECALL))
+            dao.recordAnswer(review(other.id).copy(id = 7), other)
+
+            // The review's insert fails on its id after the track was already updated.
             shouldThrow<SQLiteConstraintException> {
-                dao.recordAnswer(review(trackId = track.id + 1), answered)
+                dao.recordAnswer(review(track.id).copy(id = 7), answered)
+            }
+            shouldThrow<IllegalArgumentException> {
+                dao.recordAnswer(review(other.id), answered)
             }
             // A track that isn't there must not leave its review behind.
             shouldThrow<IllegalStateException> {
-                dao.recordAnswer(review(track.id), answered.copy(id = track.id + 1))
+                dao.recordAnswer(review(trackId = 99), answered.copy(id = 99))
             }
             dao.tracks(track.itemId) shouldBe listOf(track)
             dao.reviews(track.id).shouldBeEmpty()
@@ -148,7 +154,7 @@ class AnkimDaoTest {
                 )
             tracks(item("off", enabled = false), Track(kind = TrackKind.UNDERSTAND, dueAt = 100))
 
-            dao.dueTracks(now = 100) shouldBe listOf(due)
+            dao.dueTracks(now = 100).map { it.track } shouldBe listOf(due)
         }
 
     @Test

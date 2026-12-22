@@ -1,11 +1,14 @@
 package io.github.asm0dey.ankim.data
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.RoomWarnings
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import io.github.asm0dey.ankim.fsrs.Rating
 
 data class ItemKey(
     val id: Long,
@@ -17,6 +20,55 @@ data class ItemText(
     val front: String,
     val back: String,
 )
+
+/** A track with what planning has to know about its item. */
+data class StudyTrack(
+    @Embedded val track: Track,
+    val deckId: Long,
+    val front: String,
+    val itemKind: ItemKind,
+    /** Empty unless the track asks for one of them. */
+    val extras: List<Extra>,
+) {
+    /** What a word teaches besides its meaning. The gap of a gap card is the card itself. */
+    val isGrammar
+        get() =
+            when (track.kind) {
+                TrackKind.RECALL, TrackKind.FIELD -> true
+                TrackKind.GAP -> itemKind == ItemKind.WORD
+                TrackKind.UNDERSTAND, TrackKind.PLAIN -> false
+            }
+
+    /** An import can take away the extra that a track asks for. */
+    val hasQuestion get() = track.kind != TrackKind.FIELD || extras.any { it.name == track.field }
+}
+
+data class Started(
+    val total: Int,
+    val grammar: Int,
+)
+
+/** Both count tracks. [missed] are those that were wrong at least once. */
+data class Score(
+    val answered: Int,
+    val missed: Int,
+)
+
+data class GivenAnswer(
+    val trackId: Long,
+    val at: Long,
+    val rating: Rating,
+)
+
+/** The tracks of enabled decks that weren't removed and whose item still has their gap. To be continued with AND. */
+private const val STUDY_TRACKS = """
+    SELECT Track.*, Item.deckId, Item.front, Item.kind AS itemKind,
+        CASE Track.kind WHEN 'FIELD' THEN Item.extras ELSE '[]' END AS extras
+    FROM Track
+    JOIN Item ON Item.id = Track.itemId
+    JOIN Deck ON Deck.id = Item.deckId
+    WHERE Deck.enabled AND NOT Track.removed AND (Track.kind != 'GAP' OR Item.gap_sentence IS NOT NULL)
+"""
 
 @Dao
 abstract class AnkimDao {
@@ -39,17 +91,131 @@ abstract class AnkimDao {
     @Query("SELECT * FROM Track WHERE itemId = :itemId ORDER BY id")
     abstract suspend fun tracks(itemId: Long): List<Track>
 
-    /** Tracks of enabled decks that are due, the longest waiting first. */
+    /** Studied tracks whose time has come. */
+    @Query("$STUDY_TRACKS AND Track.dueAt <= :now")
+    abstract suspend fun dueTracks(now: Long): List<StudyTrack>
+
+    /** Studied tracks whose time hasn't come yet. */
+    @Query("$STUDY_TRACKS AND Track.dueAt > :now")
+    abstract suspend fun earlyTracks(now: Long): List<StudyTrack>
+
+    /** Queued tracks that were never studied, without those of items that already began one since [dayStart]. */
     @Query(
         """
-        SELECT Track.* FROM Track
-        JOIN Item ON Item.id = Track.itemId
-        JOIN Deck ON Deck.id = Item.deckId
-        WHERE Deck.enabled AND Track.dueAt <= :now
-        ORDER BY Track.dueAt
+        $STUDY_TRACKS AND Track.startedAt IS NULL AND Track.queuedAt IS NOT NULL
+        AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND NOT imported)
+        ORDER BY Item.position, Track.id
         """,
     )
-    abstract suspend fun dueTracks(now: Long): List<Track>
+    abstract suspend fun freshTracks(dayStart: Long): List<StudyTrack>
+
+    /** Those of the tracks that can still be studied, in any order. */
+    @Query("$STUDY_TRACKS AND Track.id IN (:ids)")
+    abstract suspend fun studyTracks(ids: List<Long>): List<StudyTrack>
+
+    /** Queues what the first track of a word has opened: of all items, or of one. */
+    @Query(
+        """
+        UPDATE Track SET queuedAt = :now
+        WHERE queuedAt IS NULL AND startedAt IS NULL AND kind IN ('RECALL', 'FIELD', 'GAP') AND (:itemId IS NULL OR itemId = :itemId)
+        AND EXISTS (
+            SELECT 1 FROM Track opener
+            WHERE opener.itemId = Track.itemId AND opener.kind = 'UNDERSTAND'
+            AND opener.s90 >= CASE Track.kind WHEN 'RECALL' THEN 3 ELSE 7 END
+        )
+        """,
+    )
+    abstract suspend fun queueUnlocked(
+        now: Long,
+        itemId: Long?,
+    )
+
+    /** The decks that ever began a track, the one that did so longest ago first. */
+    @Query(
+        """
+        SELECT Item.deckId FROM Track JOIN Item ON Item.id = Track.itemId
+        WHERE Track.startedAt IS NOT NULL AND NOT Track.imported
+        GROUP BY Item.deckId ORDER BY max(Track.startedAt)
+        """,
+    )
+    abstract suspend fun decksByLastStart(): List<Long>
+
+    @Query(
+        """
+        SELECT count(*) AS total,
+            coalesce(sum(Track.kind IN ('RECALL', 'FIELD') OR (Track.kind = 'GAP' AND Item.kind = 'WORD')), 0) AS grammar
+        FROM Track JOIN Item ON Item.id = Track.itemId
+        WHERE Track.startedAt >= :since AND NOT Track.imported
+        """,
+    )
+    abstract suspend fun startedSince(since: Long): Started
+
+    /** The words of a deck, as wrong options are made from them: without media, notes and gaps. */
+    @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
+    @Query("SELECT id, sourceKey, deckId, kind, position, front, back, extras FROM Item WHERE deckId = :deckId AND kind = 'WORD'")
+    abstract suspend fun words(deckId: Long): List<Item>
+
+    @Query("SELECT * FROM Session ORDER BY id DESC LIMIT 1")
+    abstract suspend fun lastSession(): Session?
+
+    @Query("SELECT * FROM Session WHERE id = :id")
+    abstract suspend fun session(id: Long): Session?
+
+    @Insert
+    abstract suspend fun insertSession(session: Session): Long
+
+    @Update
+    abstract suspend fun updateSession(session: Session)
+
+    @Query("SELECT count(*) FROM Session WHERE finishedAt >= :since")
+    abstract suspend fun sessionsFinishedSince(since: Long): Int
+
+    @Query(
+        """
+        SELECT count(DISTINCT trackId) AS answered, count(DISTINCT CASE rating WHEN 'AGAIN' THEN trackId END) AS missed
+        FROM Review WHERE sessionId = :sessionId
+        """,
+    )
+    abstract suspend fun score(sessionId: Long): Score
+
+    @Query("SELECT * FROM KurtRow")
+    abstract suspend fun kurt(): KurtRow?
+
+    @Upsert
+    abstract suspend fun saveKurt(kurt: KurtRow)
+
+    /** The time of the first answer ever given here. */
+    @Query("SELECT at FROM Review ORDER BY id LIMIT 1")
+    abstract suspend fun firstReviewAt(): Long?
+
+    /** The latest first. */
+    @Query("SELECT durationMs FROM Review ORDER BY id DESC LIMIT :count")
+    abstract suspend fun lastDurations(count: Int): List<Long>
+
+    /** No answer counts for more than [longest]. */
+    @Query("SELECT coalesce(sum(min(durationMs, :longest)), 0) FROM Review WHERE at >= :from AND at < :until")
+    abstract suspend fun studiedMs(
+        from: Long,
+        until: Long,
+        longest: Long,
+    ): Long
+
+    // For tuning. Tracks with an imported history are left out, because a part of their reviews isn't here.
+
+    @Query("SELECT count(*) FROM Review JOIN Track ON Track.id = Review.trackId WHERE NOT Track.imported")
+    abstract suspend fun tunableReviewCount(): Int
+
+    /** Track by track, in the order in which the answers were given. */
+    @Query(
+        """
+        SELECT Review.trackId, Review.at, Review.rating FROM Review JOIN Track ON Track.id = Review.trackId
+        WHERE NOT Track.imported ORDER BY Review.trackId, Review.id
+        """,
+    )
+    abstract suspend fun tunableReviews(): List<GivenAnswer>
+
+    @Query("SELECT * FROM Track WHERE NOT imported AND id IN (SELECT trackId FROM Review)")
+    abstract suspend fun tunableTracks(): List<Track>
 
     @Query("SELECT * FROM Review WHERE trackId = :trackId ORDER BY at, id")
     abstract suspend fun reviews(trackId: Long): List<Review>
@@ -126,6 +292,7 @@ abstract class AnkimDao {
         review: Review,
         track: Track,
     ) {
+        require(review.trackId == track.id) { "A review of track ${review.trackId} for track ${track.id}" }
         check(updateTrack(track) == 1) { "No track ${track.id}" }
         insertReview(review)
     }

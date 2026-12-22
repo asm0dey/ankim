@@ -95,6 +95,7 @@ class KurtSpec :
                 val date = LocalDate.parse(it)
                 day("${it}T03:59") shouldBe date.minusDays(1)
                 day("${it}T04:00") shouldBe date
+                date.startsAt(berlin) shouldBe LocalDateTime.parse("${it}T04:00").atZone(berlin).toInstant()
             }
         }
         test("changing between Tokyo and New York never costs a day") {

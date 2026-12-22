@@ -1,0 +1,331 @@
+package io.github.asm0dey.ankim.session
+
+import androidx.room.withTransaction
+import io.github.asm0dey.ankim.data.AnkimDatabase
+import io.github.asm0dey.ankim.data.Item
+import io.github.asm0dey.ankim.data.KurtRow
+import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.data.Review
+import io.github.asm0dey.ankim.data.Session
+import io.github.asm0dey.ankim.data.Settings
+import io.github.asm0dey.ankim.data.StudyTrack
+import io.github.asm0dey.ankim.data.Track
+import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.fsrs.Fsrs
+import io.github.asm0dey.ankim.fsrs.Rating
+import io.github.asm0dey.ankim.fsrs.Scheduled
+import io.github.asm0dey.ankim.kurt.Growth
+import io.github.asm0dey.ankim.kurt.Kurt
+import io.github.asm0dey.ankim.kurt.finishSession
+import io.github.asm0dey.ankim.kurt.startsAt
+import io.github.asm0dey.ankim.kurt.studyDay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+private const val MILLIS_PER_DAY = 86_400_000.0
+
+private const val FIRST_DAYS = 7
+private const val AVERAGE_DAYS = 14
+
+/** Without an [exercise] the session is over. Without a [total] there was nothing to study. */
+data class SessionState(
+    val exercise: Exercise?,
+    val item: Item?,
+    /** How many tracks were answered right in the end. */
+    val done: Int,
+    val total: Int,
+)
+
+/** [answered] and [missed] count tracks. [missed] are those that were wrong at least once. */
+data class SessionEnd(
+    val growth: Growth,
+    val answered: Int,
+    val missed: Int,
+    val sessionsLeftInPlan: Int,
+)
+
+/**
+ * Runs one session at a time. All of its state is in the database, so that a session survives the app.
+ *
+ * [fsrs] is asked for each time, because tuning changes it. [canSpeak] tells whether the phone can read words aloud that have
+ * no recording.
+ */
+class SessionRunner(
+    private val db: AnkimDatabase,
+    private val fsrs: suspend () -> Fsrs,
+    private val settings: Settings,
+    private val clock: Clock,
+    private val canSpeak: () -> Boolean,
+) {
+    private val dao = db.dao()
+    private val mutex = Mutex()
+
+    /** The words of each deck, as they were when the session was started or resumed. */
+    private val words = HashMap<Long, List<Item>>()
+
+    /** What the user sees, and so what the next answer is for. */
+    @Volatile
+    private var shown: Question? = null
+
+    /** A session that was left today goes on in [mode]. */
+    suspend fun startOrResume(mode: Mode): SessionState =
+        mutex.withLock {
+            words.clear()
+            val current =
+                db.withTransaction {
+                    val now = clock.instant()
+                    val today = studyDay(now, clock.zone)
+                    val last = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() }
+                    val left = last?.let { load(it.copy(mode = mode)) }
+                    if (left != null && left.plan.total > 0) {
+                        save(left)
+                    } else {
+                        val plan = Plan(plan(now, today).map { it.id }, done = 0, answers = 0)
+                        val session = Session(last?.id ?: 0, today.toEpochDay(), now.toEpochMilli(), null, mode, plan.toJson())
+                        if (last == null) load(session.copy(id = dao.insertSession(session))) else save(load(session))
+                    }
+                }
+            show(current)
+        }
+
+    suspend fun switchMode(mode: Mode): SessionState =
+        mutex.withLock {
+            show(db.withTransaction { save(load(openSession().copy(mode = mode))) })
+        }
+
+    /** Records nothing if the question on the screen was answered already, or can't be studied any more. */
+    suspend fun answer(
+        rating: Rating,
+        durationMs: Long,
+    ): SessionState {
+        // Before waiting for the lock: a second tap is for the same question as the first.
+        val question = checkNotNull(shown) { "No session was started" }
+        return mutex.withLock {
+            val next =
+                db.withTransaction {
+                    val current = load(checkNotNull(dao.session(question.sessionId)))
+                    val plan = current.plan
+                    val track = current.track
+                    if (track == null || current.session.finishedAt != null || current.question != question) {
+                        save(current)
+                    } else {
+                        record(track, rating, durationMs, question.sessionId)
+                        val rest = plan.left.drop(1)
+                        val isRight = rating != Rating.AGAIN
+                        // At the end, so that it is only the next question when it is the last one.
+                        val left = if (isRight) rest else rest + track.id
+                        val after = Plan(left, plan.done + if (isRight) 1 else 0, plan.answers + 1)
+                        save(load(current.session.copy(plan = after.toJson())))
+                    }
+                }
+            show(next)
+        }
+    }
+
+    /** Only for a session without open questions. Finishing it again changes nothing. */
+    suspend fun finish(): SessionEnd =
+        mutex.withLock {
+            db.withTransaction {
+                val session = checkNotNull(dao.lastSession()) { "There is no session" }
+                val plan = load(session).plan
+                check(plan.done > 0) { "Nothing was studied" }
+                val now = clock.instant()
+                val today = studyDay(now, clock.zone)
+                val kurt = dao.kurt()?.toKurt() ?: Kurt()
+                val growth =
+                    if (session.finishedAt != null) {
+                        Growth(kurt, kurt, grew = false, newStripe = false, cubeWon = false)
+                    } else {
+                        check(plan.left.isEmpty()) { "The session isn't over" }
+                        dao.updateSession(session.copy(finishedAt = now.toEpochMilli(), plan = plan.toJson()))
+                        kurt.finishSession(today).also { dao.saveKurt(KurtRow(it.after)) }
+                    }
+                val score = dao.score(session.id)
+                val planned = (settings.dailyMinutes.first() * 60f / SESSION_SECONDS).roundToInt()
+                val finished = dao.sessionsFinishedSince(today.startsAt(clock.zone).toEpochMilli())
+                SessionEnd(growth, score.answered, score.missed, (planned - finished).coerceAtLeast(0))
+            }
+        }
+
+    private suspend fun openSession() = checkNotNull(dao.lastSession()?.takeIf { it.finishedAt == null }) { "No session is open" }
+
+    private suspend fun plan(
+        now: Instant,
+        today: LocalDate,
+    ): List<Track> {
+        val nowMs = now.toEpochMilli()
+        val dayStart = today.startsAt(clock.zone).toEpochMilli()
+        val target = settings.dailyMinutes.first()
+        val fsrs = fsrs()
+        dao.queueUnlocked(nowMs, itemId = null)
+
+        fun List<StudyTrack>.withRecall() =
+            filter { it.hasQuestion }.mapNotNull {
+                val memory = it.track.memory ?: return@mapNotNull null
+                DueTrack(it.track, it.front, fsrs.recallProbability(memory, it.track.elapsedDays(nowMs)))
+            }
+
+        val due = dao.dueTracks(nowMs).withRecall()
+        val started = dao.startedSince(dayStart)
+        val load =
+            Load(
+                secondsPerAnswer = secondsPerAnswer(dao.lastDurations(TIMED_ANSWERS)),
+                minutesPerDay = minutesPerDay(today) ?: target.toFloat(),
+                dueCount = due.size,
+                newToday = started.total,
+                grammarToday = started.grammar,
+            )
+        val wasPaused = settings.newItemsPaused.first()
+        val isPaused = pauseNewItems(wasPaused, load)
+        if (isPaused != wasPaused) settings.setNewItemsPaused(isPaused)
+        val limit = if (isPaused) 0 else newItemLimit(load, target)
+
+        val fresh = if (limit > load.newToday) freshInTurns(dayStart) else emptyList()
+
+        val size = sessionSize(load)
+
+        fun pick(early: List<DueTrack>) =
+            pickTracks(due, fresh, early, size, limit - load.newToday, grammarLimit(limit) - load.grammarToday)
+        // There can be thousands of early ones, so they are only read when there is room.
+        return pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs).withRecall())
+    }
+
+    /** The deck that has waited longest begins, or else a small limit would always go to the same decks. */
+    private suspend fun freshInTurns(dayStart: Long): List<FreshTrack> {
+        val order = dao.decksByLastStart()
+        return dao
+            .freshTracks(dayStart)
+            .filter { it.hasQuestion }
+            .groupBy({ it.deckId }) { FreshTrack(it.track, it.front, it.isGrammar) }
+            .entries
+            .sortedWith(compareBy({ (deck) -> order.indexOf(deck) }, { (deck) -> deck }))
+            .map { it.value }
+            .let(::inTurns)
+    }
+
+    /** The average of the last days before [today], as far back as there was something to study. Null in the first days. */
+    private suspend fun minutesPerDay(today: LocalDate): Float? {
+        val first = dao.firstReviewAt() ?: return null
+        val days = ChronoUnit.DAYS.between(studyDay(Instant.ofEpochMilli(first), clock.zone), today)
+        if (days < FIRST_DAYS) return null
+        val counted = days.coerceAtMost(AVERAGE_DAYS.toLong())
+        val from = today.minusDays(counted).startsAt(clock.zone).toEpochMilli()
+        val until = today.startsAt(clock.zone).toEpochMilli()
+        return dao.studiedMs(from, until, MAX_ANSWER_MS) / 60_000f / counted
+    }
+
+    /** Within a transaction. [track] must have been read in it. */
+    private suspend fun record(
+        track: Track,
+        rating: Rating,
+        durationMs: Long,
+        sessionId: Long,
+    ) {
+        val now = clock.millis()
+        val answered = track.after(fsrs().next(track.memory, track.elapsedDays(now), rating), now).copy(startedAt = track.startedAt ?: now)
+        dao.recordAnswer(Review(0, track.id, now, rating, durationMs.coerceAtLeast(0), sessionId), answered)
+        if (track.kind == TrackKind.UNDERSTAND) dao.queueUnlocked(now, track.itemId)
+    }
+
+    /** The session without the tracks that can't be studied any more. */
+    private suspend fun load(session: Session): Current {
+        val saved = planFrom(session.plan)
+        val tracks = dao.studyTracks(saved.left).filter { it.hasQuestion }.associate { it.track.id to it.track }
+        val plan = saved.copy(left = saved.left.filter(tracks::containsKey))
+        val track = plan.left.firstOrNull()?.let(tracks::getValue)
+        return Current(session, plan, track, track?.let { dao.item(it.itemId) })
+    }
+
+    private suspend fun save(current: Current): Current {
+        dao.updateSession(current.session.copy(plan = current.plan.toJson()))
+        return current
+    }
+
+    private suspend fun show(current: Current): SessionState {
+        val (session, plan, track, item) = current
+        val exercise =
+            if (track == null || item == null) {
+                null
+            } else {
+                val needsWords = session.mode == Mode.PRACTICE && track.kind != TrackKind.GAP && track.kind != TrackKind.PLAIN
+                val pool = if (needsWords) words.getOrPut(item.deckId) { dao.words(item.deckId) } else emptyList()
+                withContext(Dispatchers.Default) {
+                    // The same after a restart, and another one when the question comes back.
+                    val random = Random(session.id shl 32 or plan.answers.toLong())
+                    exerciseFor(track, item, pool, session.mode, item.audio != null || canSpeak(), random)
+                }
+            }
+        shown = current.question
+        return SessionState(exercise, item, plan.done, plan.total)
+    }
+}
+
+/** [answers] tells apart the times when the same track is asked. */
+private data class Question(
+    val sessionId: Long,
+    val answers: Int,
+    val trackId: Long?,
+)
+
+private data class Current(
+    val session: Session,
+    val plan: Plan,
+    /** What is asked next. */
+    val track: Track?,
+    val item: Item?,
+) {
+    val question get() = Question(session.id, plan.answers, track?.id)
+}
+
+/** What [Session.plan] holds. */
+private data class Plan(
+    /** Ids of tracks in the order in which they are asked. */
+    val left: List<Long>,
+    val done: Int,
+    val answers: Int,
+) {
+    val total get() = done + left.size
+
+    fun toJson() =
+        JSONObject()
+            .put("left", JSONArray(left))
+            .put("done", done)
+            .put("answers", answers)
+            .toString()
+}
+
+private fun planFrom(json: String): Plan =
+    JSONObject(json).run {
+        val left = getJSONArray("left")
+        Plan(List(left.length(), left::getLong), getInt("done"), getInt("answers"))
+    }
+
+/** Never negative, whatever happened to the clock. */
+fun daysBetween(
+    from: Long,
+    to: Long,
+): Float = ((to - from) / MILLIS_PER_DAY).toFloat().coerceAtLeast(0f)
+
+private fun Track.elapsedDays(now: Long) = lastReviewAt?.let { daysBetween(it, now) } ?: 0f
+
+/** The track after a review at [at] with this result. */
+fun Track.after(
+    result: Scheduled,
+    at: Long,
+) = copy(
+    memory = result.memory,
+    s90 = result.s90,
+    lastReviewAt = at,
+    dueAt = at + (result.intervalDays * MILLIS_PER_DAY).toLong(),
+)
