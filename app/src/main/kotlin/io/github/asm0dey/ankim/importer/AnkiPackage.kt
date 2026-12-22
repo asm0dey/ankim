@@ -130,6 +130,8 @@ class AnkiPackage private constructor(
                     val isCurrent = version == CURRENT
                     val database = zip.openDatabase(isCurrent, directory).also(opened::addFirst)
                     val hasTables = database.checkTables()
+                    val noteTypes = if (hasTables) database.noteTypes() else database.oldNoteTypes()
+                    if (noteTypes.any { it.fields.size > MAX_FIELDS }) throw BadDeckFile(TOO_LARGE)
                     AnkiPackage(
                         zip,
                         directory,
@@ -137,7 +139,7 @@ class AnkiPackage private constructor(
                         isCurrent,
                         zip.media(isCurrent),
                         database.decks(if (hasTables) database.deckNames() else database.oldDeckNames()),
-                        if (hasTables) database.noteTypes() else database.oldNoteTypes(),
+                        noteTypes,
                     )
                 } catch (e: Throwable) {
                     opened.forEach(Closeable::close)
@@ -177,6 +179,10 @@ private const val CURSOR_BYTES = 800_000
 /** Anki's own guids have 10 characters. */
 private const val MAX_GUID_BYTES = 1000
 private const val MAX_EXTRA_FIELDS = 100
+
+/** Notes are filled up to the number of fields of their type. */
+private const val MAX_FIELDS = 1000
+
 private const val CHUNK_BYTES = 1 shl 20
 
 private const val MILLIS_PER_DAY = 86_400_000.0
@@ -354,7 +360,15 @@ private fun SQLiteDatabase.value(
     return bytes.toByteArray()
 }
 
-private val computedColumn = Regex("""\bAS\s*(\(|/\*|--)""", RegexOption.IGNORE_CASE)
+/**
+ * A computed column can make gigabytes out of nothing. SQLite before 3.26 doesn't know this pragma and returns no rows,
+ * but there, as in everything before 3.31, a table with such a column is a syntax error.
+ */
+private fun SQLiteDatabase.hasComputedColumns(table: String): Boolean =
+    rawQuery("PRAGMA table_xinfo($table)", null).use { cursor ->
+        // 2 is a column computed when read, 3 is one computed when written.
+        generateSequence { if (cursor.moveToNext()) cursor.getInt(cursor.getColumnIndexOrThrow("hidden")) else null }.any { it >= 2 }
+    }
 
 /** Tells whether decks and note types have tables of their own, as in current files. */
 private fun SQLiteDatabase.checkTables(): Boolean {
@@ -362,12 +376,8 @@ private fun SQLiteDatabase.checkTables(): Boolean {
     val current = listOf("notetypes", "fields", "templates", "decks")
     val names = (always + current).joinToString { "'$it'" }
     // A view could be an endless query, so only real tables will do. Those have a root page.
-    val tables =
-        rows("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND rootpage > 0 AND name IN ($names)") {
-            // A computed column can make gigabytes out of nothing.
-            if (computedColumn in it.getString(1)) throw BadDeckFile(DAMAGED)
-            it.getString(0)
-        }
+    val tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND rootpage > 0 AND name IN ($names)") { it.getString(0) }
+    if (tables.any(::hasComputedColumns)) throw BadDeckFile(DAMAGED)
     if (!tables.containsAll(always)) throw BadDeckFile(DAMAGED)
     return tables.containsAll(current)
 }
@@ -378,9 +388,10 @@ private fun SQLiteDatabase.checkTables(): Boolean {
 private fun SQLiteDatabase.checkSize(
     table: String,
     column: String,
+    limit: Long = MAX_LIST,
 ) {
     val size = rows("SELECT total(length(CAST($column AS BLOB))) FROM $table NOT INDEXED", limit = 1) { it.getLong(0) }.single()
-    if (size > MAX_LIST) throw BadDeckFile(TOO_LARGE)
+    if (size > limit) throw BadDeckFile(TOO_LARGE)
 }
 
 private fun SQLiteDatabase.deckNames(): Map<Long, String> {
@@ -390,22 +401,37 @@ private fun SQLiteDatabase.deckNames(): Map<Long, String> {
 
 private fun SQLiteDatabase.noteTypes(): List<AnkiNoteType> {
     checkSize("notetypes", "name")
+    // Styles, which can have whole fonts in them. Old files have the same limit.
+    checkSize("notetypes", "config", MAX_VALUE.toLong())
     checkSize("fields", "name")
     checkSize("templates", "config")
     val fields =
         rows("SELECT ntid, name FROM fields NOT INDEXED ORDER BY ntid, ord") { it.getLong(0) to it.getString(1) }
             .groupBy({ it.first }, { it.second })
     val templates =
-        rows("SELECT ntid, ord FROM templates NOT INDEXED ORDER BY ntid, ord") { it.getLong(0) to it.getInt(1) }
-            .groupBy({ it.first }) { (type, ord) ->
-                val config = value("config", "templates WHERE ntid = $type AND ord = $ord").decode<TemplateConfig>()
-                AnkiTemplate(ord, config.question, config.answer)
-            }
-    return rows("SELECT id, name FROM notetypes NOT INDEXED") { it.getLong(0) to it.getString(1) }.map { (id, name) ->
-        val isCloze = value("config", "notetypes WHERE id = $id").decode<NoteTypeConfig>().kind == 1
-        AnkiNoteType(id, name, isCloze, fields[id].orEmpty(), templates[id].orEmpty())
+        rows("SELECT ntid, ord, $CONFIG FROM templates NOT INDEXED ORDER BY ntid, ord") {
+            val type = it.getLong(0)
+            val ord = it.getInt(1)
+            val config = config(it, 2, "templates WHERE ntid = $type AND ord = $ord").decode<TemplateConfig>()
+            type to AnkiTemplate(ord, config.question, config.answer)
+        }.groupBy({ it.first }, { it.second })
+    return rows("SELECT id, name, $CONFIG FROM notetypes NOT INDEXED") {
+        val id = it.getLong(0)
+        val isCloze = config(it, 2, "notetypes WHERE id = $id").decode<NoteTypeConfig>().kind == 1
+        AnkiNoteType(id, it.getString(1), isCloze, fields[id].orEmpty(), templates[id].orEmpty())
     }
 }
+
+/** Whether the column `config` is too long for a cursor, and the column itself if it isn't. For [config]. */
+private const val CONFIG =
+    "length(CAST(config AS BLOB)) > $CURSOR_BYTES, CASE WHEN length(CAST(config AS BLOB)) <= $CURSOR_BYTES THEN config END"
+
+/** The two columns of [CONFIG] from [index] on. Only a long one takes a query of its own, with [from] as in [value]. */
+private fun SQLiteDatabase.config(
+    cursor: Cursor,
+    index: Int,
+    from: String,
+): ByteArray = if (cursor.getInt(index) == 1) value("config", from) else cursor.getBlob(index + 1) ?: ByteArray(0)
 
 private fun SQLiteDatabase.oldDeckNames(): Map<Long, String> =
     buildMap {

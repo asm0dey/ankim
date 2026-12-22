@@ -11,6 +11,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -385,13 +386,80 @@ class AnkiPackageTest {
 
     @Test
     fun `refuses columns that SQLite computes`() {
+        // SQLite takes the byte order mark for a space.
+        for (space in listOf("", " \uFEFF", "/**/")) {
+            val file =
+                changedDatabase { db ->
+                    db.execSQL("DROP TABLE revlog")
+                    db.execSQL("CREATE TABLE revlog (id, cid, type, ease AS$space(length(hex(zeroblob(400000000)))))")
+                    db.execSQL("INSERT INTO revlog SELECT 1, id, 1 FROM cards")
+                }
+            withClue("AS$space(") { reasonFor(file) shouldContain "damaged" }
+        }
+    }
+
+    /** What an Android without computed columns makes of a file that has them. */
+    @Test
+    fun `refuses a schema that SQLite cannot parse`() {
         val file =
             changedDatabase { db ->
-                db.execSQL("DROP TABLE revlog")
-                db.execSQL("CREATE TABLE revlog (id, cid, type, ease AS (length(hex(zeroblob(400000000)))))")
-                db.execSQL("INSERT INTO revlog SELECT 1, id, 1 FROM cards")
+                db.execSQL("PRAGMA writable_schema = ON")
+                db.execSQL("UPDATE sqlite_master SET sql = 'CREATE TABLE revlog (id, ease FUTURE (1) (2))' WHERE name = 'revlog'")
             }
         reasonFor(file) shouldContain "damaged"
+    }
+
+    @Test
+    fun `refuses a note type with too many fields`() {
+        fun withFields(count: Int) =
+            changedDatabase { db ->
+                val fields = List(count) { """{"name":"f$it"}""" }
+                db.execSQL("UPDATE col SET models = ?", arrayOf("""{"1":{"name":"a","flds":$fields,"tmpls":[]}}"""))
+            }
+        read(withFields(1000)) { it.noteTypes.single().fields shouldHaveSize 1000 }
+        reasonFor(withFields(1001)) shouldContain "too large"
+    }
+
+    @Test
+    fun `reads many note types and templates without searching for each`() {
+        val file =
+            changedCurrentDatabase { db ->
+                listOf("notetypes", "templates").forEach { db.execSQL("DROP TABLE $it") }
+                db.execSQL("CREATE TABLE notetypes (id, name, mtime_secs, usn, config)")
+                db.execSQL("CREATE TABLE templates (ntid, ord, name, mtime_secs, usn, config)")
+                val numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)"
+                db.execSQL("$numbers INSERT INTO notetypes SELECT i, 'a', 0, 0, x'0801' FROM n")
+                db.execSQL("$numbers INSERT INTO templates SELECT i, 0, 'a', 0, 0, x'0a0171' FROM n")
+            }
+        val start = System.nanoTime()
+        read(file) { pkg ->
+            pkg.noteTypes.single { it.id == 50_000L } shouldBe
+                AnkiNoteType(50_000, "a", true, emptyList(), listOf(AnkiTemplate(0, "q", "")))
+        }
+        (System.nanoTime() - start) / 1_000_000_000 shouldBeLessThan 10
+    }
+
+    @Test
+    fun `reads settings of note types and templates longer than Android's cursor holds`() {
+        val length = 3_000_000
+        // Protobuf: the field's tag, the length in groups of 7 bits, the text.
+        val text = byteArrayOf(0xc0.toByte(), 0x8d.toByte(), 0xb7.toByte(), 1) + ByteArray(length) { 'x'.code.toByte() }
+        val file =
+            changedCurrentDatabase { db ->
+                db.execSQL(
+                    "UPDATE notetypes SET config = ? WHERE id = (SELECT min(id) FROM notetypes)",
+                    arrayOf(byteArrayOf(8, 1, 0x1a) + text),
+                )
+                db.execSQL(
+                    "UPDATE templates SET config = ? WHERE ntid = (SELECT min(id) FROM notetypes)",
+                    arrayOf(byteArrayOf(0x0a) + text),
+                )
+            }
+        read(file) { pkg ->
+            val type = pkg.noteTypes.minBy { it.id }
+            type.isCloze shouldBe true
+            type.templates.map { it.question.length }.distinct() shouldBe listOf(length)
+        }
     }
 
     @Test
