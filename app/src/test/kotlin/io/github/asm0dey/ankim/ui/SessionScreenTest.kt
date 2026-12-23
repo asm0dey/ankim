@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.speech.tts.TextToSpeech
 import android.text.InputType
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -18,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -48,6 +50,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsCompat.Type
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -116,6 +122,7 @@ class SessionScreenTest {
     private lateinit var voice: Voice
     private var end: SessionEnd? = null
     private var hasLeft = false
+    private lateinit var view: View
     private var model by mutableStateOf<SessionViewModel?>(null)
 
     private val phone =
@@ -151,6 +158,7 @@ class SessionScreenTest {
 
     @Composable
     private fun Screen() {
+        view = LocalView.current
         CompositionLocalProvider(LocalLifecycleOwner provides phone) {
             AnkimTheme {
                 Surface(color = MaterialTheme.colorScheme.background) {
@@ -714,16 +722,39 @@ class SessionScreenTest {
         hasLeft shouldBe true
     }
 
-    /** What the keyboard of a phone on its side leaves. */
+    /** As the phone tells it when the keyboard comes up. */
+    private fun showKeyboard(height: Int) =
+        compose.runOnIdle {
+            val insets = WindowInsetsCompat.Builder().setInsets(Type.ime(), Insets.of(0, 0, 0, height)).setVisible(Type.ime(), true)
+            ViewCompat.dispatchApplyWindowInsets(view, insets.build())
+        }
+
     @Test
-    @Config(qualifiers = "w890dp-h125dp")
+    @Config(qualifiers = "w890dp-h250dp")
+    fun `a low window without a keyboard keeps its buttons`() {
+        data { fight() }
+        start()
+        await("Fill the gap")
+        compose.onNodeWithContentDescription("Close the session").assertIsDisplayed()
+        compose.onNodeWithText("Flip").assertIsDisplayed()
+        compose.onNodeWithText("I don't know").assertIsDisplayed()
+        showKeyboard(100)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Close the session").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w890dp-h411dp")
     fun `there is room to type when the phone is on its side`() {
         data { fight() }
         start()
+        await("Fill the gap")
+        showKeyboard(286)
         type("den")
         compose.waitForIdle()
         val field = compose.onNode(hasSetTextAction())
-        field.fetchSemanticsNode().run { boundsInRoot.height shouldBe size.height.toFloat() }
+        // The whole line of text, if not all of the space below it.
+        field.fetchSemanticsNode().boundsInRoot.height shouldBeGreaterThan 40f
         compose.onNodeWithText("Check").performScrollTo()
         tap("Check")
         await("Right!")

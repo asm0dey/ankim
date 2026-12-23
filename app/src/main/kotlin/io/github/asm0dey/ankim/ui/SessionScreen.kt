@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -157,7 +159,7 @@ private fun QuestionScreen(
         val highestPanel = maxHeight * 0.7f
         val isTyping = question.exercise is Exercise.Type && !question.isAnswered
         // A phone on its side: above the keyboard there is only room for the question.
-        val isLow = isTyping && maxHeight < LOW
+        val isLow = isTyping && maxHeight < LOW && WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
         @Composable
         fun CheckButton(modifier: Modifier) =
