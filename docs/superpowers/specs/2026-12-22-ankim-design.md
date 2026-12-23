@@ -113,7 +113,10 @@ Flip covers every track as simple question-and-answer cards; a gap card shows th
 - **Call:** one session keeps Kurt safe; the 15 minutes are the plan for the day, about four sessions. After the first, the end screen says Kurt is safe and how many sessions are left in the plan, without pressure.
 - **Call:** new items start at 9 a day. The limit then follows the room that reviews leave in the minutes actually studied over the last 14 days, up to the chosen 15 (decided): whoever answers fast and right gets more new items, whoever forgets gets fewer, and no backlog grows. Simulated with the real app over 120 days, 12 seconds an answer: 18 to 23 new exercises a day for a strong learner, 12 falling to 9 for an average one, 8 falling to 4 for one who forgets a lot; never more than 38 reviews due.
 - **After a break:** the app never shows a total of overdue cards. It fills a normal session with the due cards that gain most from review now and spreads the rest over the following days. New items pause while more than two days' worth of reviews is waiting, and resume below one day's worth (call).
-- With nothing due, a session offers new words, then early reviews of the weakest cards, but never cards marked as known.
+- **Further sessions of a day (decided):** whoever goes on wants new cards. After what is due come new ones, whatever the day's limit: the faster and the more right today's answers were, the more, up to a full session, but only as many as the coming reviews leave time for (call). Simulated with four sessions a day over 45 days, 12 seconds an answer: at 90% right 58 new exercises on the first day, falling to about 15, and never more than 28 reviews due; at 67% right about 3 a day after the first days.
+- With nothing due or new, a session offers early reviews of the weakest cards, but never cards marked as known, and never those answered on the same day (decided).
+- **Order (decided):** new cards of a deck come mixed, not in the order of the file, and so does everything in a session.
+- A session that was opened but not answered is planned anew, so that it follows the choice of decks.
 - A day runs from 04:00 to 04:00 local time (call).
 
 ### Kurt

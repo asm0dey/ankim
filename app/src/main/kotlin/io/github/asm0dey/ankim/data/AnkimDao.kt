@@ -100,6 +100,12 @@ private const val FRESH_TRACKS = """
     AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND startedAt < :dayEnd AND NOT imported)
 """
 
+/**
+ * Mixes a deck, always in the same way: cards that follow each other in it are often alike, and one gives away the next. The
+ * number is 2^32 divided by the golden ratio, which spreads ids that follow each other as far as possible.
+ */
+private const val MIXED = "Item.id * 2654435761 % 4294967296"
+
 @Dao
 abstract class AnkimDao {
     @Insert
@@ -126,17 +132,20 @@ abstract class AnkimDao {
     @Query("$STUDY_TRACKS AND Track.dueAt <= :now")
     abstract suspend fun dueTracks(now: Long): List<StudyTrack>
 
-    /** Studied tracks whose time hasn't come yet, without those that were known and not asked since. */
+    /** Studied tracks whose time hasn't come yet, without those answered on this day, or known and not asked since. */
     @Query(
         """
-        $STUDY_TRACKS AND Track.dueAt > :now
+        $STUDY_TRACKS AND Track.dueAt > :now AND Track.lastReviewAt < :dayStart
         AND NOT EXISTS (SELECT 1 FROM Review WHERE trackId = Track.id AND rating = 'EASY' AND at = Track.lastReviewAt)
         """,
     )
-    abstract suspend fun earlyTracks(now: Long): List<StudyTrack>
+    abstract suspend fun earlyTracks(
+        now: Long,
+        dayStart: Long,
+    ): List<StudyTrack>
 
     /** Queued tracks that were never studied, without those of items that already began one on this day. */
-    @Query("$FRESH_TRACKS ORDER BY Item.position, Track.id")
+    @Query("$FRESH_TRACKS ORDER BY $MIXED, Track.id")
     abstract suspend fun freshTracks(
         dayStart: Long,
         dayEnd: Long,
@@ -153,7 +162,7 @@ abstract class AnkimDao {
                 SELECT Item.front FROM Item JOIN Track ON Track.itemId = Item.id
                 WHERE Track.id IN (:left) OR Track.id IN (SELECT trackId FROM Review WHERE sessionId = :sessionId)
             )
-            ORDER BY Item.deckId != :deckId, Item.deckId, Item.position, Track.id LIMIT 1
+            ORDER BY Item.deckId != :deckId, Item.deckId, $MIXED, Track.id LIMIT 1
         )
         """,
     )
@@ -288,6 +297,15 @@ abstract class AnkimDao {
         """,
     )
     abstract suspend fun score(sessionId: Long): Score
+
+    /** Like [score], for all answers from [from] on. */
+    @Query(
+        """
+        SELECT count(DISTINCT trackId) AS answered, count(DISTINCT CASE rating WHEN 'AGAIN' THEN trackId END) AS missed
+        FROM Review WHERE at >= :from AND rating != 'EASY'
+        """,
+    )
+    abstract suspend fun scoreSince(from: Long): Score
 
     /** When the first session of each day began, of those from [since] on. Only finished ones, as for Kurt. */
     @Query(

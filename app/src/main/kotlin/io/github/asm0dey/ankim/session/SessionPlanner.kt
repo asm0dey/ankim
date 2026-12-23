@@ -75,11 +75,28 @@ fun secondsPerAnswer(durationsMs: List<Long>): Float {
 
 fun sessionSize(load: Load): Int = (SESSION_SECONDS / load.secondsPerAnswer).toInt().coerceIn(MIN_SIZE, MAX_SIZE)
 
+/**
+ * How many tracks a further session of a day may start, whatever the limit of the day: the faster the answers and the more of
+ * them were right today, the more. [answered] and [missed] are those of today. Each session looks again at the reviews that
+ * are to come, or else someone who forgets a lot would get no new ones for weeks after a few eager days.
+ */
+fun extraStarts(
+    load: Load,
+    answered: Int,
+    missed: Int,
+): Int {
+    val rightShare = if (answered == 0) 1f else 1 - missed / answered.toFloat()
+    return minOf((sessionSize(load) * rightShare).roundToInt(), room(load)).coerceAtLeast(1)
+}
+
+/** For how many new tracks a day the reviews leave time. */
+private fun room(load: Load) =
+    ((load.minutesPerDay * 60 / load.secondsPerAnswer - load.plannedPerDay) / answersPerStart(load.rightShare)).toInt()
+
 /** How many tracks may be started in a day. Whoever remembers well has fewer reviews, and so gets more. */
 fun newItemLimit(load: Load): Int {
-    val room = (load.minutesPerDay * 60 / load.secondsPerAnswer - load.plannedPerDay) / answersPerStart(load.rightShare)
     val wanted = maxOf(NEW_ITEMS * load.minutesPerDay / NEW_ITEMS_MINUTES, RISE * load.startedPerDay)
-    return minOf(wanted.roundToInt(), room.toInt()).coerceAtLeast(1)
+    return minOf(wanted.roundToInt(), room(load)).coerceAtLeast(1)
 }
 
 /** What a new track costs in its first weeks: the better the user remembers, the less. */
@@ -137,7 +154,7 @@ fun pauseNewItems(
  * for new items follows the minutes studied, so ever shorter sessions would bring ever fewer new items.
  *
  * At most [newLeft] are started. After each new item come [followUpsPerNewItem]. That holds for the day, however many sessions
- * it has: [started] is what was started today, together with [startedBefore].
+ * it has: [started] is what was started today, together with [startedBefore]. Up to [extra] more follow after all that is due.
  */
 fun pickTracks(
     due: List<DueTrack>,
@@ -147,6 +164,7 @@ fun pickTracks(
     newLeft: Int,
     started: Started,
     followUpsPerNewItem: Int,
+    extra: Int = 0,
 ): List<Track> {
     val picked = LinkedHashMap<Long, Track>()
     val fronts = HashSet<String>()
@@ -167,15 +185,19 @@ fun pickTracks(
 
     val (followUps, newItems) = fresh.partition { it.isFollowUp }.toList().map { it.iterator() }
     var (newCount, followUpCount) = started
-    repeat(newLeft) {
+
+    fun startNext() {
         val isFollowUpDue = followUpCount < followUpsPerNewItem * newCount
         val turns = if (isFollowUpDue) listOf(followUps, newItems) else listOf(newItems, followUps)
         val next = turns.find { waiting -> waiting.asSequence().any { add(it.track, it.front) } }
         if (next === newItems) newCount++ else followUpCount++
     }
 
+    repeat(newLeft) { startNext() }
+
     // In places that were kept for new ones, but not used.
     for (it in bestFirst) add(it.track, it.front)
+    repeat(extra) { startNext() }
     for (it in early.sortedBy { it.recall }) add(it.track, it.front)
     return picked.values.toList()
 }

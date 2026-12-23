@@ -114,7 +114,7 @@ class AnkimNavTest {
         val yesterday = growth.after.copy(lastDay = growth.after.lastDay!!.minusDays(1))
         app.finished = Finished(app.finished!!.end.copy(growth = growth.copy(after = yesterday)), Mode.PRACTICE)
         phone.moveToState(Lifecycle.State.RESUMED)
-        await("Practice, 4 min")
+        await("Flip cards")
     }
 
     @Test

@@ -88,6 +88,7 @@ import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -260,6 +261,8 @@ class SessionScreenTest {
         until { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasSetTextAction()).performTextInput(text)
     }
+
+    private val question get() = model?.ui as SessionUi.Question
 
     private fun isGone(text: String) = compose.onNodeWithText(text).assertDoesNotExist()
 
@@ -542,13 +545,14 @@ class SessionScreenTest {
             }
         }
         start()
-        await("Hund")
-        tap("dog")
+        await("Pick the meaning")
+        val first = question.item
+        tap(first.back)
         await("Right!")
         tap("I know this")
-        await("Maus")
-        compose.onNodeWithText("See you in two months").assertIsDisplayed()
-        (model?.ui as SessionUi.Question).run { done to total } shouldBe (0 to 3)
+        await("See you in two months")
+        question.item shouldNotBe first
+        question.run { done to total } shouldBe (0 to 3)
     }
 
     @Test
@@ -563,13 +567,14 @@ class SessionScreenTest {
             }
         }
         start(Mode.FLIP)
-        await("Front 1")
+        await("Do you know it?")
+        val first = question.item
         isGone("I know this")
-        tap("Front 1")
-        await("Back 1")
+        tap(first.front)
+        await(first.back)
         tap("I know this")
-        await("Front 2")
-        compose.onNodeWithText("See you in two months").assertIsDisplayed()
+        await("See you in two months")
+        question.item shouldNotBe first
     }
 
     private suspend fun StudyFixture.plain() = item(ItemKind.PLAIN, "Front", "Back", listOf(Track(kind = TrackKind.PLAIN, queuedAt = 0)))

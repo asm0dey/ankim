@@ -116,7 +116,7 @@ class SessionRunner(
                     val today = studyDay(now, clock.zone)
                     val last = leftOn(today)
                     val left = last?.let { load(it.copy(mode = mode)) }
-                    if (left != null && left.plan.canGoOn) {
+                    if (left != null && left.plan.isBegun) {
                         save(left)
                     } else {
                         dao.queueUnlocked(now.toEpochMilli(), itemId = null)
@@ -138,7 +138,7 @@ class SessionRunner(
             val today = studyDay(now, clock.zone)
             val left = leftOn(today)?.let { load(it).plan }
             when {
-                left?.canGoOn == true || plan(now, today).isNotEmpty() -> Today.EXERCISES
+                left?.isBegun == true || plan(now, today).isNotEmpty() -> Today.EXERCISES
                 freshInTurns(today.plusDays(1)).isNotEmpty() -> Today.NEW_TOMORROW
                 else -> Today.NOTHING
             }
@@ -318,11 +318,16 @@ class SessionRunner(
         if (isPaused != wasPaused) savePaused(isPaused)
         val limit = if (isPaused) 0 else newItemLimit(load)
 
-        val fresh = if (limit > load.newToday) freshInTurns(today) else emptyList()
+        // Whoever goes on after a session wants more than that.
+        val sessionsToday = dao.sessionsFinishedBetween(dayStart, today.endMs())
+        val size = sessionSize(load)
+        val score = dao.scoreSince(dayStart)
+        val extra = if (sessionsToday > 0 && !isPaused) extraStarts(load, score.answered, score.missed) else 0
+
+        val fresh = if (extra > 0 || limit > load.newToday) freshInTurns(today) else emptyList()
         // Without the starts of today, or else it would change from session to session.
         val perNewItem = followUpsPerNewItem(fresh.count { it.isFollowUp }, limit)
         val before = startedBefore(dao.lastWereFollowUps(dayStart), perNewItem)
-        val size = sessionSize(load)
 
         fun pick(early: List<DueTrack>) =
             pickTracks(
@@ -333,9 +338,12 @@ class SessionRunner(
                 limit - load.newToday,
                 Started(before.newItems + started.newItems, before.followUps + started.followUps),
                 perNewItem,
+                extra,
             )
         // There can be thousands of early ones, so they are only read when there is room.
-        return pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs).withRecall())
+        val picked = pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs, dayStart).withRecall())
+        // Cards that were learned together are due together, and nobody should know them by their order.
+        return picked.shuffled(Random(dayStart + sessionsToday))
     }
 
     private suspend fun freshInTurns(today: LocalDate): List<FreshTrack> {
@@ -437,8 +445,11 @@ internal data class Plan(
     val total get() = done + left.size
     val isStudied get() = done + known > 0
 
-    /** Also when it only has to be finished. */
-    val canGoOn get() = left.isNotEmpty() || isStudied
+    /**
+     * Whether it goes on, also when it only has to be finished. Without an answer it is planned anew: the user may have
+     * changed the decks.
+     */
+    val isBegun get() = isStudied || (answers > 0 && left.isNotEmpty())
 
     fun toJson() =
         JSONObject()

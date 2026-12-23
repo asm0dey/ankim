@@ -202,7 +202,24 @@ class SessionPlannerSpec :
             pauseNewItems(false, load(minutesPerDay = 0f, dueCount = 1)) shouldBe true
         }
 
+        test("a further session starts more, the faster and the better today's answers were") {
+            // 40 fit into a session at 6 seconds, and 20 at 12.
+            extraStarts(load(secondsPerAnswer = 5f), answered = 20, missed = 0) shouldBe 40
+            extraStarts(load(secondsPerAnswer = 6f), answered = 20, missed = 10) shouldBe 20
+            // Only known ones today. 75 answers a day are room for 18, at 4 for each.
+            extraStarts(load(), answered = 0, missed = 0) shouldBe 18
+            extraStarts(load(plannedPerDay = 55f), answered = 20, missed = 0) shouldBe 5
+            extraStarts(load(plannedPerDay = 200f), answered = 20, missed = 20) shouldBe 1
+        }
+
         context("picking tracks") {
+            test("extra new ones come after all that is due, and before early ones") {
+                val due = List(3) { due(it, 0.9f - it / 100f) }
+                val new = List(9) { new(100 + it) }
+                val early = listOf(due(200, 0.95f), due(201, 0.95f))
+                ids(pickTracks(due, new, early, 6, newLeft = 0, Started(0, 0), followUpsPerNewItem = 1, extra = 2)) shouldBe
+                    listOf(0, 1, 2, 100, 101, 200)
+            }
             test("takes the best known due tracks first") {
                 val due = listOf(due(1, 0.2f), due(2, 0.8f), due(3, 0.5f))
                 ids(pickTracks(due, emptyList(), emptyList(), size = 2, newLeft = 9)) shouldContainExactly listOf(2, 3)
