@@ -30,8 +30,11 @@ fun Kurt.seenOn(today: LocalDate): KurtToday {
     // Negative when today is before lastDay (clock set back, flight west): nothing was missed.
     val missed = ChronoUnit.DAYS.between(lastDay, today) - 1
     return when {
-        missed <= 0 -> KurtToday(this, Mood.HAPPY, studiedToday = today == lastDay)
+        // Before lastDay a session doesn't make him grow either.
+        missed <= 0 -> KurtToday(this, Mood.HAPPY, studiedToday = today <= lastDay)
+
         missed <= cubes -> KurtToday(copy(cubes = cubes - missed.toInt()), Mood.FROZEN, studiedToday = false)
+
         else -> KurtToday(copy(length = maxOf(length - STRIPE, 1), streak = 0), Mood.SAD, studiedToday = false)
     }
 }

@@ -102,7 +102,7 @@ class KurtSpec :
         }
         test("a last day in the future, from a clock set back or a flight west, changes nothing") {
             val yesterday = d.minusDays(1)
-            kurt(13).seenOn(yesterday) shouldBe KurtToday(kurt(13), Mood.HAPPY, studiedToday = false)
+            kurt(13).seenOn(yesterday) shouldBe KurtToday(kurt(13), Mood.HAPPY, studiedToday = true)
             kurt(13).finishSession(yesterday) shouldBe
                 Growth(kurt(13), kurt(13), grew = false, newStripe = false, cubeWon = false)
         }
