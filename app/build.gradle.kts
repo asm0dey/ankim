@@ -65,6 +65,12 @@ android {
             // Installs beside the app the user studies with: connected tests uninstall what they tested.
             applicationIdSuffix = ".debug"
         }
+        release {
+            // Not signed here: README.md says how.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
     }
 
     compileOptions {
