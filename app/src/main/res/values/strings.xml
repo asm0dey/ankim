@@ -261,6 +261,9 @@
         <item>I\'m %2$s, and I\'ve told all the dogs in the street. Without cards today, I\'ll be back at 1 day.</item>
         <item>Four minutes and I grow. Without them, I\'ll be 1 day long again, and my tail will overtake me.</item>
         <item>I\'ve just learned to look over the doorstep. If we don\'t study today, I\'ll be back at 1 day.</item>
+        <item>I\'ve ordered a longer basket already. If today stays without cards, I\'ll be 1 day long again.</item>
+        <item>I\'m %2$s, almost a real sausage dog! Without a session today, I\'ll be back at 1 day.</item>
+        <item>There\'s finally room for a toy between my paws. Without cards today, I\'ll be back at 1 day.</item>
     </string-array>
     <!-- For a Kurt who has nothing to lose: a new one, one of 1 day, or one who was missed already -->
     <string-array name="remind_nothing">
@@ -270,6 +273,8 @@
         <item>I\'m in the mood for growing. Would four minutes suit you?</item>
         <item>One small session, and I\'m a day longer. That\'s a lot for a dachshund.</item>
         <item>I\'ve measured myself: there\'s room for one more day. Shall we fill it?</item>
+        <item>I\'ve stretched, yawned and shaken my ears. If you have four minutes, I\'m ready to grow.</item>
+        <item>Would you lend me four minutes? You get a longer dachshund for them.</item>
     </string-array>
 
     <!-- Settings -->

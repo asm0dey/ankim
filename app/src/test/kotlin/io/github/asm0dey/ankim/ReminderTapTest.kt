@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
@@ -211,6 +212,17 @@ class ReminderTapTest {
             alarmBecomes(null)
             runBlocking { app.settings.setRemindersOn(true) }
             alarmBecomes(LocalTime.of(21, 0))
+        }
+    }
+
+    @Test
+    fun `reminders know whether the app is on the screen`() {
+        open().use {
+            app.reminders.isVisible shouldBe true
+            it.recreate()
+            app.reminders.isVisible shouldBe true
+            it.moveToState(Lifecycle.State.CREATED)
+            app.reminders.isVisible shouldBe false
         }
     }
 

@@ -81,9 +81,15 @@ class ReminderTextsTest {
 
     @Test
     fun `there are enough of them, and never the same two days in a row`() {
-        texts(Nudge.USUAL, Kurt(20, 5, 5, 2)).distinct().size shouldBeGreaterThanOrEqual 8
-        texts(Nudge.EVENING, Kurt(20, 5, 5, 2)).distinct().size shouldBeGreaterThanOrEqual 8
-        texts(Nudge.EVENING, Kurt(20, 5, 5, 0)).distinct().size shouldBeGreaterThanOrEqual 8
+        for (kind in Nudge.entries) {
+            for (kurt in everyKurt) {
+                for (daysAgo in 1L..5L) {
+                    withClue("$kind, $daysAgo days after $kurt") {
+                        texts(kind, kurt, daysAgo).distinct().size shouldBeGreaterThanOrEqual 8
+                    }
+                }
+            }
+        }
         for (kind in Nudge.entries) {
             for (kurt in everyKurt) texts(kind, kurt).zipWithNext { a, b -> withClue(kurt) { a shouldNotBe b } }
         }

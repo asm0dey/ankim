@@ -7,12 +7,16 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.AnkimApp
 import io.github.asm0dey.ankim.data.KurtRow
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Session
+import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.studyDay
@@ -24,16 +28,21 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(AndroidJUnit4::class)
 class ReminderReceiverTest {
@@ -167,6 +176,101 @@ class ReminderReceiverTest {
         }
 
     @Test
+    fun `opening the app doesn't lose a reminder whose alarm is late`() =
+        runBlocking<Unit> {
+            prepare()
+            // As often as the app is opened, or a setting is written.
+            for (time in listOf("02T20:35", "02T20:36", "02T20:50")) {
+                study.clock.now = at(time)
+                reminders.plan()
+                withClue(time) { alarm() shouldBe at(time) }
+                reminder().shouldBeNull()
+            }
+            wakeAt("02T20:51")
+            reminder().shouldNotBeNull()
+            alarm() shouldBe at("03T18:00")
+            reminders.plan()
+            alarm() shouldBe at("03T18:00")
+        }
+
+    @Test
+    fun `a late alarm isn't kept after a session, when it is too late, or when nothing can be shown`() =
+        runBlocking<Unit> {
+            prepare()
+            study.clock.now = at("02T22:31")
+            reminders.plan()
+            alarm() shouldBe at("03T18:00")
+            study.clock.now = at("02T20:35")
+            notifications.setNotificationsEnabled(false)
+            reminders.plan()
+            alarm() shouldBe at("03T18:00")
+            notifications.setNotificationsEnabled(true)
+            reminders.plan()
+            alarm() shouldBe at("02T20:35")
+            studySession(Mode.FLIP)
+            reminders.plan()
+            alarm() shouldBe at("03T18:00")
+        }
+
+    @Test
+    fun `while the app is open a reminder waits, and comes after it`() =
+        runBlocking<Unit> {
+            prepare()
+            reminders.isVisible = true
+            for ((time, next) in listOf("02T18:01" to "02T18:06", "02T18:07" to "02T18:12")) {
+                wakeAt(time)
+                reminder().shouldBeNull()
+                alarm() shouldBe at(next)
+            }
+            reminders.isVisible = false
+            wakeAt("02T18:12")
+            reminder().shouldNotBeNull()
+            alarm() shouldBe at("02T20:30")
+        }
+
+    @Test
+    fun `a reminder that waited doesn't come after a session, or too late`() =
+        runBlocking<Unit> {
+            prepare()
+            reminders.isVisible = true
+            // The evening one is close.
+            wakeAt("02T19:40")
+            alarm() shouldBe at("02T20:30")
+            wakeAt("02T20:31")
+            alarm() shouldBe at("02T20:36")
+            studySession(Mode.PRACTICE)
+            reminders.isVisible = false
+            wakeAt("02T20:36")
+            reminder().shouldBeNull()
+            alarm() shouldBe at("03T18:00")
+        }
+
+    @Test
+    fun `one failed read doesn't end the planning`() {
+        val fails = AtomicBoolean()
+        val file = File(app.cacheDir, "failing.preferences_pb")
+        val store = PreferenceDataStoreFactory.create { file }
+        val failing =
+            object : DataStore<Preferences> by store {
+                override val data =
+                    flow {
+                        if (fails.getAndSet(false)) throw IOException("Once")
+                        emitAll(store.data)
+                    }
+            }
+        val settings = Settings(failing)
+        runBlocking { prepare() }
+        Reminders(app, study.dao, settings, study.clock).start()
+        waitFor { alarm() == at("02T20:30") }
+        fails.set(true)
+        runBlocking { settings.setEveningTime(LocalTime.of(21, 0)) }
+        waitFor { !fails.get() }
+        waitFor { alarm() == at("02T21:00") }
+        runBlocking { settings.setEveningTime(LocalTime.of(22, 0)) }
+        waitFor { alarm() == at("02T22:00") }
+    }
+
+    @Test
     fun `without permission nothing is shown or counted as shown`() =
         runBlocking<Unit> {
             prepare()
@@ -216,7 +320,7 @@ class ReminderReceiverTest {
                 session(day, "09:00")
                 session(day, "21:00")
             }
-            study.clock.now = at("06T22:00")
+            study.clock.now = at("06T23:00")
             reminders.plan()
             alarm() shouldBe at("07T09:00")
             study.settings.setUsualTime(LocalTime.of(18, 0), at("05T08:00").toEpochMilli())

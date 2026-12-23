@@ -45,6 +45,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as AnkimApp).container.reminders.isVisible = true
+    }
+
+    override fun onStop() {
+        (application as AnkimApp).container.reminders.isVisible = false
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         take(intent)

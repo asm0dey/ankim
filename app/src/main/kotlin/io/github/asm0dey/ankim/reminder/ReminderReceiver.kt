@@ -25,11 +25,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,6 +58,9 @@ private const val SHOWN_KIND = "shown_kind"
 /** Until the next try, when something went wrong. */
 private const val RETRY_MS = 3_600_000L
 
+/** Until the next look, when a reminder is due while the app is open. */
+private const val HOLD_MS = 300_000L
+
 /** Android gives a receiver 10 seconds. */
 private const val PATIENCE_MS = 8_000L
 
@@ -76,6 +81,10 @@ class Reminders(
     private val scope = CoroutineScope(Dispatchers.IO)
     private var planning: Job? = null
 
+    /** Whether the user has the app in front. Someone who is here, or is studying, needs no reminder. */
+    @Volatile
+    var isVisible = false
+
     init {
         // At once, so that the user finds it in Android's settings.
         notifications.createNotificationChannel(
@@ -93,30 +102,51 @@ class Reminders(
                 settings.learnsTimeSince,
                 settings.eveningTime,
                 dao.kurtChanges(),
-            ) { _, _, _, _, _ -> }
+            ) { on, usual, since, evening, kurt -> listOf(on, usual, since, evening, kurt) }
+                .distinctUntilChanged()
                 .onEach { plan() }
-                .catch { Log.w(TAG, "No reminder is planned", it) }
-                .launchIn(scope)
+                .retryWhen { cause, attempt ->
+                    Log.w(TAG, "No reminder is planned", cause)
+                    // Soon at first. If it goes on, rarely enough to cost nothing.
+                    delay((attempt + 1).coerceAtMost(60) * 1_000)
+                    cause is Exception
+                }.launchIn(scope)
     }
 
     /**
      * For everything that Android wakes the app for: shows what is due, also if its alarm got lost, and plans the next one.
+     * While the app is open, it only looks again later.
+     *
      * [isElsewhere] when the time zone has changed. What the clock there says about earlier sessions means nothing here.
      */
     suspend fun wake(isElsewhere: Boolean = false) =
         mutex.withLock {
             if (isElsewhere) settings.setLearnsTimeSince(clock.millis())
             val day = look()
-            if (day.isAtRisk && settings.remindersOn.first() && !areBlocked(context) && dao.decks().any { it.enabled }) {
-                dueNudge(day.now, day.usual, day.evening, lastShown())?.let { show(it, day) }
+            val due = due(day)
+            if (due != null && isVisible) {
+                setAlarm(context, clock.millis() + HOLD_MS)
+            } else {
+                due?.let { show(it, day) }
+                planNext(day)
             }
-            plan(day)
         }
 
     /** Sets the alarm for the next reminder, and takes away one that isn't true any more. */
-    suspend fun plan() = mutex.withLock { plan(look()) }
+    suspend fun plan() =
+        mutex.withLock {
+            val day = look()
+            // Android can be late with an alarm. This one takes its place, so it must not skip what is still to come.
+            if (due(day) != null) setAlarm(context, clock.millis()) else planNext(day)
+        }
 
-    private suspend fun plan(day: Day) {
+    /** What can and should be shown now. */
+    private suspend fun due(day: Day): Nudge? {
+        val canShow = day.isAtRisk && settings.remindersOn.first() && !areBlocked(context) && dao.decks().any { it.enabled }
+        return if (canShow) dueNudge(day.now, day.usual, day.evening, lastShown()) else null
+    }
+
+    private suspend fun planNext(day: Day) {
         val isOn = settings.remindersOn.first()
         if (!isOn || !day.isAtRisk) notifications.cancel(REMINDER)
         if (isOn) {
