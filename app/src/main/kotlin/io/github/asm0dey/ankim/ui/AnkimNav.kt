@@ -10,6 +10,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,16 +41,29 @@ private fun session(mode: Mode) = "session/$mode"
 
 private const val FADE = 200
 
-/** All screens. Home is always at the bottom. A file that another app has [opened] goes to the import. */
+/**
+ * All screens. Home is always at the bottom. A file that another app has [opened] goes to the import. A user who [isReminded]
+ * goes to Practice, unless a session is running.
+ */
 @Composable
 fun AnkimNav(
     app: AppContainer,
     opened: Uri? = null,
     onOpened: () -> Unit = {},
+    isReminded: Boolean = false,
+    onReminded: () -> Unit = {},
 ) {
     val nav = rememberNavController()
+    // Whether the session was opened by a reminder, not by the user's own choice.
+    var isFromReminder by rememberSaveable { mutableStateOf(false) }
 
-    fun study(mode: Mode) = nav.navigate(session(mode)) { popUpTo(HOME) }
+    fun study(
+        mode: Mode,
+        fromReminder: Boolean = false,
+    ) {
+        isFromReminder = fromReminder
+        nav.navigate(session(mode)) { popUpTo(HOME) }
+    }
 
     fun home() {
         nav.popBackStack(HOME, inclusive = false)
@@ -61,6 +77,8 @@ fun AnkimNav(
             val adding by app.importJob.state.collectAsStateWithLifecycle()
             LaunchedEffect(adding is ImportState.Done) { if (adding is ImportState.Done) model.load() }
             val welcomeSeen by app.settings.welcomeSeen.collectAsStateWithLifecycle(null)
+            val remindersOn by app.settings.remindersOn.collectAsStateWithLifecycle(false)
+            val hintClosed by app.settings.blockedHintClosed.collectAsStateWithLifecycle(true)
             val home = model.home ?: return@composable
             when {
                 home.hasDeck || welcomeSeen == true -> {
@@ -70,12 +88,13 @@ fun AnkimNav(
                         onStudy = { mode -> entry.ifInFront { study(mode) } },
                         onAddDeck = { entry.ifInFront { nav.navigate(IMPORT) } },
                         onSettings = { entry.ifInFront { nav.navigate(SETTINGS) } },
+                        hint = { if (remindersOn && !hintClosed) BlockedHint(onClose = { model.save { setBlockedHintClosed() } }) },
                     )
                 }
 
                 welcomeSeen == false -> {
                     WelcomeScreen(
-                        onTime = { time -> model.save { setUsualTime(time) } },
+                        onTime = { time -> model.save { setUsualTime(time, app.clock.millis()) } },
                         onReminders = { on -> model.save { setRemindersOn(on) } },
                         onDone = { addsDeck ->
                             model.save { setWelcomeSeen() }
@@ -87,14 +106,18 @@ fun AnkimNav(
         }
         composable(SESSION) { entry ->
             val model = viewModel { SessionViewModel(app.runner, app.db.dao(), app.voice, app.mediaDir, createSavedStateHandle()) }
-            SessionScreen(
-                model,
-                onLeave = { entry.ifInFront(::home) },
-                onOver = { end ->
-                    app.finished = Finished(end, model.mode)
-                    nav.navigate(END) { popUpTo(HOME) }
-                },
-            )
+            if (isFromReminder && model.ui == SessionUi.NothingToStudy) {
+                LaunchedEffect(Unit) { home() }
+            } else {
+                SessionScreen(
+                    model,
+                    onLeave = { entry.ifInFront(::home) },
+                    onOver = { end ->
+                        app.finished = Finished(end, model.mode)
+                        nav.navigate(END) { popUpTo(HOME) }
+                    },
+                )
+            }
         }
         composable(END) { entry ->
             val finished = app.finished
@@ -120,7 +143,7 @@ fun AnkimNav(
         }
         composable(SETTINGS) { entry ->
             val context = LocalContext.current.applicationContext
-            val model = viewModel { SettingsViewModel(app.db, app.settings, app.mediaDir, app.backup, context.contentResolver) }
+            val model = viewModel { SettingsViewModel(app.db, app.settings, app.mediaDir, app.backup, context.contentResolver, app.clock) }
             SettingsScreen(
                 model,
                 onNotices = { entry.ifInFront { nav.navigate(NOTICES) } },
@@ -132,6 +155,12 @@ fun AnkimNav(
     }
     LaunchedEffect(opened) {
         if (opened != null && nav.currentDestination?.route != IMPORT) nav.navigate(IMPORT) { popUpTo(HOME) }
+    }
+    LaunchedEffect(isReminded) {
+        if (isReminded) {
+            if (nav.currentDestination?.route != SESSION) study(Mode.PRACTICE, fromReminder = true)
+            onReminded()
+        }
     }
 }
 

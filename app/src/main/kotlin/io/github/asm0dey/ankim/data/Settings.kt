@@ -22,8 +22,26 @@ class Settings(
 
     val usualTime: Flow<LocalTime?> = store.data.map { p -> p[USUAL_TIME]?.let(LocalTime::parse) }
 
-    suspend fun setUsualTime(time: LocalTime?) {
-        store.edit { if (time == null) it.remove(USUAL_TIME) else it[USUAL_TIME] = time.toString() }
+    /** Epoch milliseconds. Only sessions after it tell when the user really studies. */
+    val learnsTimeSince: Flow<Long> = store.data.map { it[LEARNS_TIME_SINCE] ?: 0 }
+
+    /** The user's wish wins over what was learned until [now]. */
+    suspend fun setUsualTime(
+        time: LocalTime?,
+        now: Long,
+    ) {
+        store.edit {
+            if (time == null) {
+                it.remove(USUAL_TIME)
+            } else {
+                it[USUAL_TIME] = time.toString()
+                it[LEARNS_TIME_SINCE] = now
+            }
+        }
+    }
+
+    suspend fun setLearnsTimeSince(at: Long) {
+        store.edit { it[LEARNS_TIME_SINCE] = at }
     }
 
     val eveningTime: Flow<LocalTime> = store.data.map { p -> p[EVENING_TIME]?.let(LocalTime::parse) ?: LocalTime.of(20, 30) }
@@ -36,6 +54,13 @@ class Settings(
 
     suspend fun setRemindersOn(on: Boolean) {
         store.edit { it[REMINDERS_ON] = on }
+    }
+
+    /** Whether the user doesn't want to hear on the home screen that Android blocks the reminders. */
+    val blockedHintClosed: Flow<Boolean> = store.data.map { it[BLOCKED_HINT_CLOSED] ?: false }
+
+    suspend fun setBlockedHintClosed() {
+        store.edit { it[BLOCKED_HINT_CLOSED] = true }
     }
 
     val newItemsPaused: Flow<Boolean> = store.data.map { it[NEW_ITEMS_PAUSED] ?: false }
@@ -73,8 +98,10 @@ class Settings(
 
 private val DAILY_MINUTES = intPreferencesKey("daily_minutes")
 private val USUAL_TIME = stringPreferencesKey("usual_time")
+private val LEARNS_TIME_SINCE = longPreferencesKey("learns_time_since")
 private val EVENING_TIME = stringPreferencesKey("evening_time")
 private val REMINDERS_ON = booleanPreferencesKey("reminders_on")
+private val BLOCKED_HINT_CLOSED = booleanPreferencesKey("blocked_hint_closed")
 private val NEW_ITEMS_PAUSED = booleanPreferencesKey("new_items_paused")
 private val WELCOME_SEEN = booleanPreferencesKey("welcome_seen")
 private val FSRS_PARAMETERS = stringPreferencesKey("fsrs_parameters")

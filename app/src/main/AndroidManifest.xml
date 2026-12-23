@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- For the progress of an import, and for Kurt's reminders -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A restart deletes the alarm for the next reminder -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Without this, Android 11 and later hide the phone's voice from the app -->
     <queries>
@@ -93,6 +95,18 @@
                 <data android:mimeType="text/x-markdown" />
             </intent-filter>
         </activity>
+
+        <!-- Reminders. The alarm names the class, all others come from Android. -->
+        <receiver
+            android:name=".reminder.ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The import. WorkManager brings the service, Android 14 wants its type. -->
         <receiver

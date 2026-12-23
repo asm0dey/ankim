@@ -36,6 +36,16 @@ fun Kurt.seenOn(today: LocalDate): KurtToday {
     }
 }
 
+/** What is left of him tomorrow if nothing is studied today. */
+fun KurtToday.ifMissed(): Kurt =
+    when (mood) {
+        // Nothing to lose, or lost already: an absence costs only once.
+        Mood.NEW, Mood.SAD -> kurt
+
+        // [kurt] has paid for all days before today, so only today is missed.
+        Mood.HAPPY, Mood.FROZEN -> kurt.seenOn(checkNotNull(kurt.lastDay).plusDays(2)).kurt
+    }
+
 /** [before] is Kurt as [seenOn] showed him, with any absence already applied. */
 data class Growth(
     val before: Kurt,

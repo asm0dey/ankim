@@ -2,6 +2,7 @@ package io.github.asm0dey.ankim.ui
 
 import android.annotation.SuppressLint
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -38,7 +39,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,17 +51,21 @@ import io.github.asm0dey.ankim.data.Deck
 import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.importer.NotEnoughSpace
 import io.github.asm0dey.ankim.importer.removeDeck
+import io.github.asm0dey.ankim.reminder.areBlocked
+import io.github.asm0dey.ankim.reminder.learnedTime
 import io.github.asm0dey.ankim.ui.theme.ClayButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -74,6 +78,7 @@ class SettingsViewModel(
     private val mediaDir: File,
     private val backup: Backup,
     private val files: ContentResolver,
+    private val clock: Clock,
 ) : ViewModel() {
     /** Null until they are loaded. */
     var decks by mutableStateOf<List<Deck>?>(null)
@@ -92,10 +97,15 @@ class SettingsViewModel(
     var news by mutableStateOf<BackupNews?>(null)
         private set
 
+    /** The usual time as learned, while the reminders take that one. */
+    val learned = settings.learnsTimeSince.map { db.dao().learnedTime(it, clock) }
+
     suspend fun load() {
         decks = db.dao().decks()
         isMissingMedia = withContext(Dispatchers.IO) { db.dao().usedMedia().any { !File(mediaDir, it).exists() } }
     }
+
+    fun setUsualTime(time: LocalTime?) = save { setUsualTime(time, clock.millis()) }
 
     fun save(change: suspend Settings.() -> Unit) {
         viewModelScope.launch { settings.change() }
@@ -265,6 +275,7 @@ fun SettingsScreen(
     val minutes by settings.dailyMinutes.collectAsStateWithLifecycle(null)
     val remindersOn by settings.remindersOn.collectAsStateWithLifecycle(null)
     val usual by settings.usualTime.collectAsStateWithLifecycle(null)
+    val learned by model.learned.collectAsStateWithLifecycle(null)
     val evening by settings.eveningTime.collectAsStateWithLifecycle(null)
     val decks = model.decks
     Page(
@@ -289,7 +300,10 @@ fun SettingsScreen(
                 ValueRow(stringResource(R.string.settings_evening), evening?.let { timeText(it) }.orEmpty()) { asked = Asked.EVENING }
             }
         }
-        if (remindersOn == true) Blocked()
+        if (remindersOn == true) {
+            learned?.takeIf { it != usual }?.let { Body(stringResource(R.string.settings_learned, timeText(it))) }
+            Blocked()
+        }
         if (!decks.isNullOrEmpty()) {
             Section(stringResource(R.string.settings_decks))
             Body(stringResource(R.string.settings_decks_why))
@@ -326,7 +340,7 @@ fun SettingsScreen(
         }
 
         Asked.USUAL -> {
-            TimeDialog(stringResource(R.string.settings_usual), usual, { model.save { setUsualTime(it) } }, { asked = null }, true)
+            TimeDialog(stringResource(R.string.settings_usual), usual, model::setUsualTime, { asked = null }, true)
         }
 
         Asked.EVENING -> {
@@ -431,24 +445,28 @@ private fun minutesText(minutes: Int) = pluralStringResource(R.plurals.minutes, 
 /** If Android is in the way of reminders. The user is only asked once, on the welcome, and can change it here. */
 @Composable
 private fun Blocked() {
+    if (!isBlocked()) return
+    val context = LocalContext.current
+    Body(stringResource(R.string.settings_blocked))
+    ClayButton(stringResource(R.string.settings_allow), { openNotificationSettings(context) }, Modifier.fillMaxWidth())
+}
+
+/** Looks again when the user comes back from Android's settings. */
+@Composable
+internal fun isBlocked(): Boolean {
     val context = LocalContext.current
     var isBlocked by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
-        isBlocked = !NotificationManagerCompat.from(context).areNotificationsEnabled()
+        isBlocked = areBlocked(context)
         onPauseOrDispose {}
     }
-    if (!isBlocked) return
-    Body(stringResource(R.string.settings_blocked))
-    ClayButton(
-        stringResource(R.string.settings_allow),
-        {
-            context.startActivity(
-                Intent(PhoneSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(PhoneSettings.EXTRA_APP_PACKAGE, context.packageName),
-            )
-        },
-        Modifier.fillMaxWidth(),
-    )
+    return isBlocked
 }
+
+internal fun openNotificationSettings(context: Context) =
+    context.startActivity(
+        Intent(PhoneSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(PhoneSettings.EXTRA_APP_PACKAGE, context.packageName),
+    )
 
 /** As this phone writes it, with 12 or 24 hours. */
 @Composable

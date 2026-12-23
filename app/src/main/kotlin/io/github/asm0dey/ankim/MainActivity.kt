@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
+import io.github.asm0dey.ankim.reminder.PRACTICE
 import io.github.asm0dey.ankim.session.scheduleTuning
 import io.github.asm0dey.ankim.ui.AnkimNav
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
@@ -23,18 +24,22 @@ class MainActivity : ComponentActivity() {
     /** A file from another app, until the import screen has it. */
     private var opened by mutableStateOf<Uri?>(null)
 
+    /** Whether the user has tapped a reminder, until Practice is open. */
+    private var isReminded by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         scheduleTuning(this)
         // Not again when the phone is turned, or when the app comes back from the list of recent apps.
-        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) opened = fileIn(intent)
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) take(intent)
         val container = (application as AnkimApp).container
         container.importJob.resume()
+        container.reminders.start()
         setContent {
             AnkimTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    AnkimNav(container, opened) { opened = null }
+                    AnkimNav(container, opened, { opened = null }, isReminded, { isReminded = false })
                 }
             }
         }
@@ -42,7 +47,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        take(intent)
+    }
+
+    private fun take(intent: Intent) {
         fileIn(intent)?.let { opened = it }
+        if (intent.action == PRACTICE) isReminded = true
     }
 }
 

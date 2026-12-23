@@ -19,6 +19,7 @@ import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.importer.DeckFiles
 import io.github.asm0dey.ankim.importer.ImportJob
 import io.github.asm0dey.ankim.importer.ImportWorker
+import io.github.asm0dey.ankim.reminder.Reminders
 import io.github.asm0dey.ankim.session.SessionEnd
 import io.github.asm0dey.ankim.session.SessionRunner
 import io.github.asm0dey.ankim.session.TuneWorker
@@ -52,6 +53,8 @@ class AppContainer(
     val voice = Voice(context, mediaDir)
     val runner = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, voice::canSay)
     val tuner = Tuner(db, settings, clock)
+
+    val reminders = Reminders(context, db.dao(), settings, clock)
 
     val deckFiles = DeckFiles(context.contentResolver, File(context.cacheDir, "import")).also { it.clear() }
     val importJob = ImportJob(context, db, { Fsrs(settings.fsrsParameters.first()) }, mediaDir)

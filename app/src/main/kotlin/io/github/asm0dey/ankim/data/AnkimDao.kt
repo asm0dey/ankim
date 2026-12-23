@@ -10,6 +10,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import io.github.asm0dey.ankim.fsrs.Rating
+import kotlinx.coroutines.flow.Flow
 
 data class ItemKey(
     val id: Long,
@@ -292,8 +293,24 @@ abstract class AnkimDao {
     )
     abstract suspend fun score(sessionId: Long): Score
 
+    /** When the first session of each day began, of those from [since] on. Only finished ones, as for Kurt. */
+    @Query(
+        """
+        SELECT min(startedAt) FROM Session WHERE finishedAt IS NOT NULL AND day BETWEEN :from AND :until
+        GROUP BY day HAVING min(startedAt) >= :since
+        """,
+    )
+    abstract suspend fun firstStarts(
+        from: Long,
+        until: Long,
+        since: Long,
+    ): List<Long>
+
     @Query("SELECT * FROM KurtRow")
     abstract suspend fun kurt(): KurtRow?
+
+    @Query("SELECT * FROM KurtRow")
+    abstract fun kurtChanges(): Flow<KurtRow?>
 
     @Upsert
     abstract suspend fun saveKurt(kurt: KurtRow)

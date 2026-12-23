@@ -184,7 +184,7 @@ class BackupTest {
             dao.saveKurt(KurtRow(length = 12, streak = 3, bestStreak = 8, cubes = 1, lastDay = 20_000))
             dao.saveMappings(listOf(NoteMapping("1", true, "A", "B", emptyList(), null, null, null, null)))
             app.settings.setDailyMinutes(25)
-            app.settings.setUsualTime(LocalTime.of(7, 30))
+            app.settings.setUsualTime(LocalTime.of(7, 30), 0)
             change(app)
         }
         return app

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -88,6 +89,7 @@ fun HomeScreen(
     onStudy: (Mode) -> Unit,
     onAddDeck: () -> Unit,
     onSettings: () -> Unit,
+    hint: @Composable () -> Unit = {},
 ) {
     val kurt = home.today.kurt
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -101,6 +103,7 @@ fun HomeScreen(
                 QuietButton(stringResource(R.string.settings), onSettings)
             }
             Note(home)
+            hint()
             KurtScene(home.today)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (kurt.streak > 0) Chip { ChipText(pluralStringResource(R.plurals.streak, kurt.streak, kurt.streak)) }
@@ -154,6 +157,27 @@ private fun Note(home: Home) {
     ) {
         Text(stringResource(R.string.kurt), color = scheme.onSurface, style = MaterialTheme.typography.titleMedium)
         Text(says(home), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** If Android is in the way of reminders. */
+@Composable
+internal fun BlockedHint(onClose: () -> Unit) {
+    if (!isBlocked()) return
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clay(scheme.surface, AnkimTheme.colors.edge, depth = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(stringResource(R.string.home_blocked), color = scheme.onSurface, style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.settings_blocked), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            QuietButton(stringResource(R.string.settings_allow), { openNotificationSettings(context) })
+            QuietButton(stringResource(R.string.home_blocked_close), onClose)
+        }
     }
 }
 

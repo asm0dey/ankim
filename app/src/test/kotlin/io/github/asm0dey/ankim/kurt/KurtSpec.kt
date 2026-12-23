@@ -1,5 +1,6 @@
 package io.github.asm0dey.ankim.kurt
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import java.time.LocalDate
@@ -34,6 +35,21 @@ class KurtSpec :
             g.after.stripes shouldBe 2
             g.newStripe shouldBe true
             g.cubeWon shouldBe true
+        }
+        test("what a missed day costs is what the next day shows") {
+            for (length in 1..15) {
+                for (cubes in 0..3) {
+                    for (missed in 0L..5L) {
+                        val last = kurt(length, cubes)
+                        val next = last.seenOn(after(missed + 1)).kurt
+                        withClue("$length long, $cubes cubes, $missed missed") {
+                            last.seenOn(after(missed)).ifMissed().length shouldBe next.length
+                        }
+                    }
+                }
+            }
+            kurt(20, cubes = 2).seenOn(after(1)).ifMissed().cubes shouldBe 0
+            Kurt().seenOn(d).ifMissed() shouldBe Kurt()
         }
         test("a second session the same day changes nothing") {
             kurt(14).finishSession(d) shouldBe

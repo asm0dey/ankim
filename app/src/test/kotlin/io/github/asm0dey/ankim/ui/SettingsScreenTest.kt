@@ -40,8 +40,11 @@ import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Deck
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.ItemKind
+import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.data.Session
 import io.github.asm0dey.ankim.data.ankimDatabase
 import io.github.asm0dey.ankim.importer.importing
+import io.github.asm0dey.ankim.kurt.studyDay
 import io.github.asm0dey.ankim.session.StudyFixture
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.kotest.matchers.collections.shouldContainExactly
@@ -64,6 +67,7 @@ import java.io.FileNotFoundException
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.time.Duration
 import java.time.LocalTime
 
 @RunWith(AndroidJUnit4::class)
@@ -86,7 +90,15 @@ class SettingsScreenTest {
     private var restarts = 0
 
     private fun show() {
-        val model = SettingsViewModel(study.db, study.settings, temp.root, backup ?: Backup(app, study.db, temp.root), app.contentResolver)
+        val model =
+            SettingsViewModel(
+                study.db,
+                study.settings,
+                temp.root,
+                backup ?: Backup(app, study.db, temp.root),
+                app.contentResolver,
+                study.clock,
+            )
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
                 AnkimTheme { Surface { SettingsScreen(model, { showsNotices = true }, { restarts++ }, onLeave = {}) } }
@@ -166,6 +178,27 @@ class SettingsScreenTest {
         show()
         await("Evening reminder")
         compose.onNodeWithText("Android doesn't let Kurt send notifications.").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a learned time is named, until the user chooses another`() {
+        val now = study.clock.now
+        runBlocking {
+            study.settings.setUsualTime(LocalTime.of(18, 0), 0)
+            for (daysAgo in 1L..5L) {
+                val start = now.minus(Duration.ofDays(daysAgo)).plusSeconds(60 * 12)
+                study.dao.insertSession(
+                    Session(0, studyDay(start, study.clock.zone).toEpochDay(), start.toEpochMilli(), start.toEpochMilli(), Mode.FLIP, "{}"),
+                )
+            }
+        }
+        show()
+        await("6:00 PM")
+        await("You usually start at 6:12 PM, so Kurt comes then.")
+        tap("Usual study time")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("6:00 PM"))
+        choose("6:00 PM")
+        until { compose.onAllNodes(hasText("You usually start", substring = true)).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
