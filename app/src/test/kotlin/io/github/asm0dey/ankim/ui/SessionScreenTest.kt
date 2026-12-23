@@ -541,6 +541,27 @@ class SessionScreenTest {
     }
 
     @Test
+    fun `the bar keeps its place and its length when the user doesn't know an answer`() {
+        data { repeat(2) { gapCard(deck("A$it"), it) } }
+        start()
+
+        fun bar() =
+            compose
+                .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+                .fetchSemanticsNode()
+                .run { boundsInRoot to config[SemanticsProperties.ProgressBarRangeInfo].current }
+        await("I don't know")
+        val before = bar()
+        tap("I don't know")
+        await("Continue")
+        isGone("Flip")
+        bar() shouldBe before
+        tap("Continue")
+        await("I don't know")
+        bar() shouldBe before
+    }
+
+    @Test
     fun `whoever was wrong didn't know it, also when they are right later`() {
         data { dog() }
         start()

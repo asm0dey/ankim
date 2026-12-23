@@ -49,10 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -287,15 +289,18 @@ private fun TopBar(
     ) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)))
     }
-    if (!question.isAnswered) {
-        val toFlip = mode == Mode.PRACTICE
-        val long = stringResource(if (toFlip) R.string.to_flip_long else R.string.to_practice_long)
-        QuietButton(
-            stringResource(if (toFlip) R.string.to_flip else R.string.to_practice),
-            onSwitch,
-            Modifier.semantics { contentDescription = long },
-        )
-    }
+    val toFlip = mode == Mode.PRACTICE
+    val long = stringResource(if (toFlip) R.string.to_flip_long else R.string.to_practice_long)
+    QuietButton(
+        stringResource(if (toFlip) R.string.to_flip else R.string.to_practice),
+        onSwitch,
+        // Gone after the answer, but its room stays: otherwise the bar would grow, and shrink again with the next question.
+        Modifier
+            .layout { button, constraints ->
+                val placeable = button.measure(constraints)
+                layout(placeable.width, placeable.height) { if (!question.isAnswered) placeable.place(0, 0) }
+            }.then(if (question.isAnswered) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = long }),
+    )
 }
 
 /** Always there, so that TalkBack reads what it is changed to. */
