@@ -97,8 +97,29 @@ android {
     }
 }
 
+abstract class CopyNotice : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val notice: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        notice.get().asFile.copyTo(assets.file("NOTICE").get().asFile, overwrite = true)
+    }
+}
+
+val copyNotice =
+    tasks.register<CopyNotice>("copyNotice") {
+        description = "Puts the notices of the libraries where the app can show them."
+        notice.set(rootProject.layout.projectDirectory.file("NOTICE"))
+    }
+
 androidComponents {
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyNotice, CopyNotice::assets)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRustAndroid, BuildRustAndroid::jniLibs)
     }
     // MigrationTestHelper reads the exported schemas as assets, and Robolectric serves only the main variant's

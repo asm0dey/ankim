@@ -23,6 +23,7 @@ class SettingsSpec :
             s.eveningTime.first() shouldBe LocalTime.of(20, 30)
             s.remindersOn.first() shouldBe true
             s.newItemsPaused.first() shouldBe false
+            s.welcomeSeen.first() shouldBe false
             s.fsrsParameters.first().toList() shouldBe emptyList()
             s.lastTunedAt.first().shouldBeNull()
         }

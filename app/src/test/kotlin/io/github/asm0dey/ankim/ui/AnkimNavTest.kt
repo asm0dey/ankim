@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
@@ -44,7 +45,7 @@ class AnkimNavTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
-        compose.onNodeWithText(text).performClick()
+        compose.onNodeWithText(text).reach().performClick()
     }
 
     private fun addDeck() =
@@ -66,6 +67,9 @@ class AnkimNavTest {
 
     @Test
     fun `from the first deck to a longer Kurt`() {
+        tap("I don't know yet")
+        tap("No, thanks")
+        tap("Later")
         tap("Add your first deck")
         await("Choose a file")
         addDeck()
@@ -81,6 +85,46 @@ class AnkimNavTest {
         await("Kurt grew!")
         tap("Done for today")
         await("I'm 1 day long. See you tomorrow!")
+    }
+
+    @Test
+    fun `the welcome comes once, and never to someone with a deck`() {
+        await("When do you usually study?")
+        addDeck()
+        compose.activityRule.scenario.recreate()
+        await("Practice, 4 min")
+        compose.onNodeWithText("When do you usually study?").assertDoesNotExist()
+        runBlocking { app.db.dao().run { deleteDeck(decks().single().id) } }
+        runBlocking { app.settings.setWelcomeSeen() }
+        compose.activityRule.scenario.recreate()
+        await("Add your first deck")
+    }
+
+    @Test
+    fun `the first deck can be added from the welcome, which is over then`() {
+        tap("I don't know yet")
+        tap("No, thanks")
+        tap("Add a deck")
+        await("Choose a file")
+        tap("Back")
+        await("Add your first deck")
+    }
+
+    @Test
+    fun `settings and notices are one step from home`() {
+        addDeck()
+        compose.activityRule.scenario.recreate()
+        tap("Settings")
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Licenses").performScrollTo()
+        tap("Licenses")
+        await("Ankim includes the work of others.")
+        compose.mainClock.advanceTimeBy(1_000)
+        pressBack()
+        await("Minutes a day")
+        compose.mainClock.advanceTimeBy(1_000)
+        pressBack()
+        await("Practice, 4 min")
     }
 
     @Test

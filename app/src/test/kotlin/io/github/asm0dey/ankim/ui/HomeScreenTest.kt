@@ -45,6 +45,7 @@ class HomeScreenTest {
     private var home by mutableStateOf<Home?>(null)
     private val chosen = mutableListOf<Mode>()
     private var addsDeck = false
+    private var opensSettings = false
     private var adding by mutableStateOf<ImportState>(ImportState.Idle)
     private val today get() = studyDay(study.clock.instant(), study.clock.zone)
 
@@ -61,11 +62,22 @@ class HomeScreenTest {
             study.prepare()
             load()
         }
-        compose.setContent { AnkimTheme { Surface { home?.let { HomeScreen(it, adding, chosen::add) { addsDeck = true } } } } }
+        compose.setContent {
+            AnkimTheme {
+                Surface {
+                    home?.let {
+                        HomeScreen(it, adding, chosen::add, { addsDeck = true }, {
+                            opensSettings =
+                                true
+                        })
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun load() {
-        home = HomeViewModel(study.dao, study.clock).also { it.load() }.home
+        home = HomeViewModel(study.dao, study.settings, study.clock).also { it.load() }.home
     }
 
     private fun isShown(text: String) = compose.onNodeWithText(text, substring = true).assertIsDisplayed()
@@ -101,9 +113,11 @@ class HomeScreenTest {
     }
 
     @Test
-    fun `without a deck there is one button`() {
+    fun `without a deck there is one button, and the settings`() {
         show(hasDeck = false)
-        compose.onAllNodes(hasClickAction()).fetchSemanticsNodes() shouldHaveSize 1
+        compose.onAllNodes(hasClickAction()).fetchSemanticsNodes() shouldHaveSize 2
+        compose.onNodeWithText("Settings").performClick()
+        opensSettings shouldBe true
         compose.onNodeWithText("Add your first deck").performClick()
         addsDeck shouldBe true
     }

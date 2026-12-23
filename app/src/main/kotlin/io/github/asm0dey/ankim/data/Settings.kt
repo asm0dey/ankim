@@ -44,6 +44,13 @@ class Settings(
         store.edit { it[NEW_ITEMS_PAUSED] = paused }
     }
 
+    /** Whether the user has gone through the first steps. */
+    val welcomeSeen: Flow<Boolean> = store.data.map { it[WELCOME_SEEN] ?: false }
+
+    suspend fun setWelcomeSeen() {
+        store.edit { it[WELCOME_SEEN] = true }
+    }
+
     /** Empty means the library defaults, as [io.github.asm0dey.ankim.fsrs.Fsrs] takes it. */
     val fsrsParameters: Flow<FloatArray> =
         store.data.map { p ->
@@ -69,5 +76,6 @@ private val USUAL_TIME = stringPreferencesKey("usual_time")
 private val EVENING_TIME = stringPreferencesKey("evening_time")
 private val REMINDERS_ON = booleanPreferencesKey("reminders_on")
 private val NEW_ITEMS_PAUSED = booleanPreferencesKey("new_items_paused")
+private val WELCOME_SEEN = booleanPreferencesKey("welcome_seen")
 private val FSRS_PARAMETERS = stringPreferencesKey("fsrs_parameters")
 private val LAST_TUNED_AT = longPreferencesKey("last_tuned_at")

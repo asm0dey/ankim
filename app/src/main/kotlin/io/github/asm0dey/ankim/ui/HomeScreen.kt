@@ -33,9 +33,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.AnkimDao
 import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.KurtToday
@@ -45,6 +47,7 @@ import io.github.asm0dey.ankim.kurt.studyDay
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.github.asm0dey.ankim.ui.theme.ClayButton
 import io.github.asm0dey.ankim.ui.theme.clay
+import kotlinx.coroutines.launch
 import java.time.Clock
 
 data class Home(
@@ -58,6 +61,7 @@ data class Home(
 
 class HomeViewModel(
     private val dao: AnkimDao,
+    private val settings: Settings,
     private val clock: Clock,
 ) : ViewModel() {
     var home by mutableStateOf<Home?>(null)
@@ -69,6 +73,11 @@ class HomeViewModel(
         val left = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() && dao.score(it.id).answered > 0 }
         home = Home(kurt.seenOn(today), kurt, dao.hasDeck(), left?.mode)
     }
+
+    /** What the user said on the welcome. */
+    fun save(change: suspend Settings.() -> Unit) {
+        viewModelScope.launch { settings.change() }
+    }
 }
 
 @Composable
@@ -78,6 +87,7 @@ fun HomeScreen(
     adding: ImportState,
     onStudy: (Mode) -> Unit,
     onAddDeck: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val kurt = home.today.kurt
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -86,7 +96,10 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val add = addLabel(adding)
-            if (home.hasDeck || add != R.string.home_add_another) QuietButton(stringResource(add), onAddDeck)
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                if (home.hasDeck || add != R.string.home_add_another) QuietButton(stringResource(add), onAddDeck)
+                QuietButton(stringResource(R.string.settings), onSettings)
+            }
             Note(home)
             KurtScene(home.today)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

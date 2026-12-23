@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -121,7 +123,7 @@ private val rowPadding = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
 @Composable
 internal fun ValueRow(
     label: String,
-    value: String,
+    value: String?,
     onClick: () -> Unit,
 ) = RowText(
     label,
@@ -238,3 +240,11 @@ internal fun ConfirmDialog(
     ClayButton(stringResource(R.string.cancel), onClose, Modifier.fillMaxWidth(), primary = true)
     ClayButton(confirm, onConfirm, Modifier.fillMaxWidth(), textColor = MaterialTheme.colorScheme.error)
 }
+
+/** While something can't be interrupted. */
+@Composable
+internal fun BusyDialog(text: String) =
+    ClayDialog(onClose = {}) {
+        News(text)
+        LinearProgressIndicator(Modifier.fillMaxWidth().height(12.dp), trackColor = MaterialTheme.colorScheme.outlineVariant)
+    }

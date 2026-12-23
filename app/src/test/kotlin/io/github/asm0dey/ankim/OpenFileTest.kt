@@ -74,7 +74,7 @@ class OpenFileTest {
             shows("This file can't be opened.")
         }
         ActivityScenario.launch<MainActivity>(main(Intent.ACTION_MAIN)).use { app ->
-            shows("Add your first deck")
+            shows("When do you usually study?")
             app.onActivity { activity ->
                 val shared = main(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("content://nobody/deck.apkg"))
                 InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(activity, shared)
@@ -86,6 +86,9 @@ class OpenFileTest {
     @Test
     fun `a path is refused, because it could lead into the app itself`() {
         val own = context.getDatabasePath("ankim.db")
-        ActivityScenario.launch<MainActivity>(main(Intent.ACTION_VIEW).setData(Uri.fromFile(own))).use { shows("Add your first deck") }
+        ActivityScenario
+            .launch<MainActivity>(
+                main(Intent.ACTION_VIEW).setData(Uri.fromFile(own)),
+            ).use { shows("When do you usually study?") }
     }
 }

@@ -197,5 +197,44 @@
     <string name="home_adding">Adding cards…</string>
     <string name="home_added">Cards added</string>
     <string name="home_not_added">Cards not added</string>
+
+    <!-- The first start. Kurt speaks. -->
+    <string name="welcome_hello">Hi, I\'m Kurt! I\'m still very short. Each day that you study, I grow a bit longer.</string>
+    <string name="welcome_when">When do you usually study?</string>
+    <string name="welcome_morning">In the morning, %s</string>
+    <string name="welcome_noon">At noon, %s</string>
+    <string name="welcome_evening">In the evening, %s</string>
+    <string name="welcome_other_time">Another time</string>
+    <string name="time_unknown">I don\'t know yet</string>
+    <string name="welcome_remind">Shall I remind you?</string>
+    <string name="welcome_remind_why">I\'d wag my tail at your usual time, and once more in the evening if you haven\'t studied yet. Never more than twice a day.</string>
+    <string name="welcome_remind_yes">Yes, remind me</string>
+    <string name="welcome_remind_no">No, thanks</string>
+    <string name="welcome_deck">What shall we study?</string>
+    <string name="welcome_deck_why">I need a deck of cards. Do you have a file from Anki, or one that somebody shared with you?</string>
+    <string name="welcome_later">Later</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="settings_minutes">Minutes a day</string>
+    <string name="settings_minutes_why">With less time, new cards come more slowly.</string>
+    <plurals name="minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="settings_reminders">Reminders</string>
+    <string name="settings_reminders_detail">At most two a day</string>
+    <string name="settings_usual">Usual study time</string>
+    <string name="settings_evening">Evening reminder</string>
+    <string name="settings_blocked">Android doesn\'t let Kurt send notifications.</string>
+    <string name="settings_allow">Open Android\'s settings</string>
+    <string name="settings_decks">Decks</string>
+    <string name="settings_decks_why">A deck that is off keeps its progress, but its cards don\'t come up.</string>
+    <string name="settings_remove">Remove</string>
+    <string name="settings_remove_deck">Remove %s</string>
+    <string name="settings_remove_title">Remove “%s”?</string>
+    <string name="settings_remove_why">Your progress with its cards will be lost. This can\'t be undone.</string>
+    <string name="settings_removing">Removing…</string>
+    <string name="settings_licenses">Licenses</string>
 </resources>
 

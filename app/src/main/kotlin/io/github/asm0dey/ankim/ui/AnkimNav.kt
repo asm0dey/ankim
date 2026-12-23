@@ -27,6 +27,8 @@ private const val HOME = "home"
 private const val SESSION = "session/{$MODE}"
 private const val END = "end"
 private const val IMPORT = "import"
+private const val SETTINGS = "settings"
+private const val NOTICES = "notices"
 
 private fun session(mode: Mode) = "session/$mode"
 
@@ -49,18 +51,34 @@ fun AnkimNav(
 
     NavHost(nav, HOME, enterTransition = { fadeIn(tween(FADE)) }, exitTransition = { fadeOut(tween(FADE)) }) {
         composable(HOME) { entry ->
-            val model = viewModel { HomeViewModel(app.db.dao(), app.clock) }
+            val model = viewModel { HomeViewModel(app.db.dao(), app.settings, app.clock) }
             // Each time that it is shown: a session, or the night, may have changed Kurt.
             LaunchedEffect(entry) { entry.repeatOnLifecycle(Lifecycle.State.STARTED) { model.load() } }
             val adding by app.importJob.state.collectAsStateWithLifecycle()
             LaunchedEffect(adding is ImportState.Done) { if (adding is ImportState.Done) model.load() }
-            model.home?.let { home ->
-                HomeScreen(
-                    home,
-                    adding,
-                    onStudy = { mode -> entry.ifInFront { study(mode) } },
-                    onAddDeck = { entry.ifInFront { nav.navigate(IMPORT) } },
-                )
+            val welcomeSeen by app.settings.welcomeSeen.collectAsStateWithLifecycle(null)
+            val home = model.home ?: return@composable
+            when {
+                home.hasDeck || welcomeSeen == true -> {
+                    HomeScreen(
+                        home,
+                        adding,
+                        onStudy = { mode -> entry.ifInFront { study(mode) } },
+                        onAddDeck = { entry.ifInFront { nav.navigate(IMPORT) } },
+                        onSettings = { entry.ifInFront { nav.navigate(SETTINGS) } },
+                    )
+                }
+
+                welcomeSeen == false -> {
+                    WelcomeScreen(
+                        onTime = { time -> model.save { setUsualTime(time) } },
+                        onReminders = { on -> model.save { setRemindersOn(on) } },
+                        onDone = { addsDeck ->
+                            model.save { setWelcomeSeen() }
+                            if (addsDeck) entry.ifInFront { nav.navigate(IMPORT) }
+                        },
+                    )
+                }
             }
         }
         composable(SESSION) { entry ->
@@ -96,6 +114,11 @@ fun AnkimNav(
             }
             ImportScreen(model, onLeave = { entry.ifInFront(::home) })
         }
+        composable(SETTINGS) { entry ->
+            val model = viewModel { SettingsViewModel(app.db, app.settings, app.mediaDir) }
+            SettingsScreen(model, onNotices = { entry.ifInFront { nav.navigate(NOTICES) } }, onLeave = { entry.ifInFront(::home) })
+        }
+        composable(NOTICES) { entry -> NoticesScreen(onLeave = { entry.ifInFront { nav.popBackStack() } }) }
     }
     LaunchedEffect(opened) {
         if (opened != null && nav.currentDestination?.route != IMPORT) nav.navigate(IMPORT) { popUpTo(HOME) }
