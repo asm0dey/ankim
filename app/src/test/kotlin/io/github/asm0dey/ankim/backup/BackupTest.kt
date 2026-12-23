@@ -76,6 +76,8 @@ class BackupTest {
                 override fun getUsableSpace() = free ?: super.getUsableSpace()
             }.apply { mkdirs() }
 
+        override fun getNoBackupFilesDir() = File(home, "no_backup").apply { mkdirs() }
+
         override fun getCacheDir() = File(home, "cache").apply { mkdirs() }
 
         override fun getDatabasePath(name: String) = if (name.startsWith("/")) File(name) else File(home, "databases/$name")
@@ -275,6 +277,35 @@ class BackupTest {
         } shouldBe "Rivers"
         runBlocking { container.settings.dailyMinutes.first() } shouldBe 25
         container.db.close()
+    }
+
+    @Test
+    fun `a restore takes the place of a damaged database, which is kept`() {
+        val file = phone("old").study("Rivers").saved()
+        val new = phone("new")
+        new.start().restore(file)
+        new.kill()
+        val damaged = ByteArray(5_000) { 0x55 }
+        new.getDatabasePath(DATABASE).apply { parentFile!!.mkdirs() }.writeBytes(damaged)
+        val kept = File(new.noBackupFilesDir, "damaged").apply { mkdirs() }
+        File(kept, "found").createNewFile()
+
+        repeat(2) {
+            val container = AppContainer(new)
+            runBlocking {
+                container.db
+                    .dao()
+                    .decks()
+                    .single()
+                    .name
+            } shouldBe "Rivers"
+            container.damaged.isNew.value shouldBe false
+            container.db.close()
+        }
+        kept
+            .walk()
+            .single { it.name == DATABASE }
+            .readBytes() shouldBe damaged
     }
 
     private fun refuses(

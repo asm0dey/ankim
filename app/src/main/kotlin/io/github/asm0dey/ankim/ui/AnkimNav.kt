@@ -3,17 +3,21 @@ package io.github.asm0dey.ankim.ui
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
@@ -26,10 +30,12 @@ import androidx.navigation.compose.rememberNavController
 import io.github.asm0dey.ankim.AppContainer
 import io.github.asm0dey.ankim.Finished
 import io.github.asm0dey.ankim.MainActivity
+import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.detectLanguage
 import io.github.asm0dey.ankim.kurt.studyDay
+import io.github.asm0dey.ankim.ui.theme.ClayButton
 
 private const val HOME = "home"
 private const val SESSION = "session/{$MODE}"
@@ -73,10 +79,19 @@ fun AnkimNav(
     NavHost(nav, HOME, enterTransition = { fadeIn(tween(FADE)) }, exitTransition = { fadeOut(tween(FADE)) }) {
         composable(HOME) { entry ->
             val model = viewModel { HomeViewModel(app.runner, app.db.dao(), app.settings, app.clock) }
+
+            suspend fun load() {
+                try {
+                    model.load()
+                } catch (e: SQLiteDatabaseCorruptException) {
+                    // The app starts again then.
+                    if (!app.damaged.needsRestart.value) throw e
+                }
+            }
             // Each time that it is shown: a session, or the night, may have changed Kurt.
-            LaunchedEffect(entry) { entry.repeatOnLifecycle(Lifecycle.State.STARTED) { model.load() } }
+            LaunchedEffect(entry) { entry.repeatOnLifecycle(Lifecycle.State.STARTED) { load() } }
             val adding by app.importJob.state.collectAsStateWithLifecycle()
-            LaunchedEffect(adding is ImportState.Done) { if (adding is ImportState.Done) model.load() }
+            LaunchedEffect(adding is ImportState.Done) { if (adding is ImportState.Done) load() }
             val welcomeSeen by app.settings.welcomeSeen.collectAsStateWithLifecycle(null)
             val remindersOn by app.settings.remindersOn.collectAsStateWithLifecycle(false)
             val hintClosed by app.settings.blockedHintClosed.collectAsStateWithLifecycle(true)
@@ -167,6 +182,22 @@ fun AnkimNav(
             )
         }
         composable(NOTICES) { entry -> NoticesScreen(onLeave = { entry.ifInFront { nav.popBackStack() } }) }
+    }
+    val context = LocalContext.current.applicationContext
+    val needsRestart by app.damaged.needsRestart.collectAsStateWithLifecycle()
+    LaunchedEffect(needsRestart) { if (needsRestart) restart(context) }
+    val isDamageNew by app.damaged.isNew.collectAsStateWithLifecycle()
+    if (isDamageNew) {
+        NewsDialog(stringResource(R.string.damaged), stringResource(R.string.damaged_detail), app.damaged::seen) {
+            ClayButton(
+                stringResource(R.string.backup_restore),
+                {
+                    app.damaged.seen()
+                    nav.navigate(SETTINGS) { popUpTo(HOME) }
+                },
+                Modifier.fillMaxWidth(),
+            )
+        }
     }
     LaunchedEffect(opened) {
         if (opened != null && nav.currentDestination?.route != IMPORT) nav.navigate(IMPORT) { popUpTo(HOME) }

@@ -14,6 +14,7 @@ import io.github.asm0dey.ankim.backup.Backup
 import io.github.asm0dey.ankim.backup.DATABASE
 import io.github.asm0dey.ankim.backup.SETTINGS
 import io.github.asm0dey.ankim.backup.finishRestore
+import io.github.asm0dey.ankim.data.DamagedDatabase
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.data.ankimDatabase
@@ -40,13 +41,15 @@ import java.time.ZoneId
 class AppContainer(
     context: Context,
 ) {
+    // Before anything is opened. First, because a restore writes over what is damaged.
+    val damaged = DamagedDatabase(context, DATABASE)
+
     init {
-        // Before anything is opened.
-        finishRestore(context)
+        if (finishRestore(context)) damaged.isReplaced()
     }
 
     val clock: Clock = PhoneClock
-    val db = ankimDatabase(context, DATABASE).build()
+    val db = ankimDatabase(context, DATABASE).openHelperFactory(damaged.openHelpers).build()
 
     // Without the defaults in place of a file that can't be read, the app couldn't start, and the progress would be out of reach.
     val settings =

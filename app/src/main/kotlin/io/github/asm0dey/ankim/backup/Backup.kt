@@ -348,12 +348,12 @@ private suspend fun checkSettings(file: File) {
 
 /**
  * Puts restored data in place. For the start of the app, before anything is open. The app can be killed at any point: what is
- * still in [ready] is moved at the next start, and nothing is opened before all of it is.
+ * still in [ready] is moved at the next start, and nothing is opened before all of it is. Returns whether there was anything.
  */
-internal fun finishRestore(context: Context) {
+internal fun finishRestore(context: Context): Boolean {
     unchecked(context).deleteRecursively()
     val ready = ready(context)
-    if (!ready.exists()) return
+    if (!ready.exists()) return false
     val media = File(ready, MEDIA)
     if (media.exists()) {
         val target = File(context.filesDir, MEDIA)
@@ -375,6 +375,7 @@ internal fun finishRestore(context: Context) {
         move(settings, target)
     }
     ready.deleteRecursively()
+    return true
 }
 
 private fun move(

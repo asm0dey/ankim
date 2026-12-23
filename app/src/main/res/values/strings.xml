@@ -59,6 +59,10 @@
     <string name="says_lost_stripe">There you are! I only lost one stripe. We can knit it back.</string>
     <string name="says_missed_you">There you are! I missed you. Let\'s grow again.</string>
 
+    <!-- When the database can't be read any more -->
+    <string name="damaged">Your progress file was damaged</string>
+    <string name="damaged_detail">Ankim couldn\'t read it any more, and had to start with an empty one. The damaged file wasn\'t deleted: Ankim keeps it on this phone.\n\nIf you have saved a backup, you can restore it now.</string>
+
     <string name="home_blocked">Kurt can\'t reach you</string>
     <string name="home_blocked_close">Hide this</string>
 

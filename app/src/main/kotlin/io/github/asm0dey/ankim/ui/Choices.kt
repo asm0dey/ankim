@@ -257,10 +257,13 @@ internal fun NewsDialog(
     title: String,
     text: String,
     onClose: () -> Unit,
+    /** What the user can do about it. */
+    action: @Composable () -> Unit = {},
 ) = ClayDialog(onClose) {
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageTitle(title)
         Body(text)
     }
+    action()
     ClayButton(stringResource(R.string.close), onClose, Modifier.fillMaxWidth(), primary = true)
 }
