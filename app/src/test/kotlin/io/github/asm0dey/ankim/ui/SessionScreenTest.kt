@@ -506,16 +506,53 @@ class SessionScreenTest {
     }
 
     @Test
-    fun `what the user knows already goes away for two months`() {
+    fun `after a right first answer the user can say that they knew it already`() {
         val dog = data { dog() }
         start()
+        await("Pick the Artikel")
+        isGone("I know this")
+        tap("der")
+        await("Right!")
         tap("I know this")
         until { end != null }
+        // Kurt has grown from the answer, and only once.
+        data { dao.kurt() }.shouldNotBeNull().length shouldBe 1
         data { reviews(dog) }.map { it.rating } shouldContainExactly listOf(Rating.EASY)
     }
 
     @Test
-    fun `after a known card the next one says when it comes back, in Flip, too`() {
+    fun `whoever was wrong didn't know it, also when they are right later`() {
+        data { dog() }
+        start()
+        tap("die")
+        await("Continue")
+        isGone("I know this")
+        tap("Continue")
+        tap("der")
+        await("Right!")
+        isGone("I know this")
+    }
+
+    @Test
+    fun `a known word leaves the session, and the next one says when it comes back`() {
+        data {
+            val deck = deck("German", "de")
+            for ((front, back) in listOf("Hund" to "dog", "Maus" to "mouse", "Katze" to "cat", "Pferd" to "horse")) {
+                item(ItemKind.WORD, front, back, listOf(Track(kind = TrackKind.UNDERSTAND, queuedAt = 0)), deck)
+            }
+        }
+        start()
+        await("Hund")
+        tap("dog")
+        await("Right!")
+        tap("I know this")
+        await("Maus")
+        compose.onNodeWithText("See you in two months").assertIsDisplayed()
+        (model?.ui as SessionUi.Question).run { done to total } shouldBe (0 to 3)
+    }
+
+    @Test
+    fun `in Flip the user can say that they knew a card once they have seen its back`() {
         data {
             val deck = deck("German", "de")
             for (i in 1..2) {
@@ -527,14 +564,12 @@ class SessionScreenTest {
         }
         start(Mode.FLIP)
         await("Front 1")
-        isGone("See you in two months")
+        isGone("I know this")
+        tap("Front 1")
+        await("Back 1")
         tap("I know this")
         await("Front 2")
         compose.onNodeWithText("See you in two months").assertIsDisplayed()
-        tap("Front 2")
-        await("Back 2")
-        // Whoever has seen the answer can't say that they knew it before.
-        isGone("I know this")
     }
 
     private suspend fun StudyFixture.plain() = item(ItemKind.PLAIN, "Front", "Back", listOf(Track(kind = TrackKind.PLAIN, queuedAt = 0)))

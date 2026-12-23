@@ -785,6 +785,73 @@ class SessionRunnerTest {
         }
 
     @Test
+    fun `an item known after its first right answer is as if it had been known before it`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 30)
+            val runner = study.runner()
+            val first = runner.startOrResume(Mode.PRACTICE)
+            val item = first.item.shouldNotBeNull()
+            val answeredAt = now
+            val next = runner.right()
+            next.done to next.total shouldBe (1 to 9)
+            // The user looks at the verdict for a while.
+            clock.pass(Duration.ofMinutes(3))
+
+            val second = runner.knowAnswered(first.trackId)
+
+            second.done to second.total shouldBe (0 to 9)
+            second.item.shouldNotBeNull().position shouldBe 9
+            val known = dao.tracks(item.id)
+            known.forEach { it.shouldBeKnown(answeredAt) }
+            known.flatMap { dao.reviews(it.id) }.map { it.rating } shouldBe listOf(EASY, EASY)
+            startedSince(0) shouldBe Started(0, 0)
+            dao.lastDurations(200).shouldBeEmpty()
+            dao.earlyTracks(now).shouldBeEmpty()
+
+            // A second tap changes nothing, and neither does a restart.
+            runner.knowAnswered(first.trackId) shouldBe second
+            study.runner().startOrResume(Mode.PRACTICE) shouldBe second
+            runner.finishAll(second) shouldHaveSize 9
+            runner.finish().run { answered to missed } shouldBe (9 to 0)
+        }
+
+    @Test
+    fun `an answered item is only known if its first answer was right`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 2)
+            val runner = study.runner()
+            val id = runner.startOrResume(Mode.PRACTICE).trackId
+            var state = runner.wrong()
+            runner.knowAnswered(id) shouldBe state
+            // Not asked yet.
+            runner.knowAnswered(state.trackId) shouldBe state
+            while (state.trackId != id) state = runner.right()
+            state = runner.right()
+            runner.knowAnswered(id) shouldBe state
+            dao.reviews(id).map { it.rating } shouldBe listOf(AGAIN, GOOD)
+        }
+
+    @Test
+    fun `the last item of a finished session can still be known, and the session stays finished`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 10)
+            val runner = study.runner()
+            var state = runner.startOrResume(Mode.PRACTICE)
+            var last = 0L
+            while (state.exercise != null) {
+                last = state.trackId
+                state = runner.right()
+            }
+            runner.finish()
+            val session = dao.lastSession()
+
+            runner.knowAnswered(last)
+
+            dao.reviews(last).map { it.rating } shouldBe listOf(EASY)
+            dao.lastSession() shouldBe session
+        }
+
+    @Test
     fun `known items leave the limit, the time for an answer and the score alone`() =
         runBlocking<Unit> {
             study.words(study.deck("A"), 60)

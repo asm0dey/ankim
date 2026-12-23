@@ -73,6 +73,9 @@ sealed interface SessionUi {
     ) : SessionUi {
         val isAnswered get() = verdict?.rating != null
         val isRight get() = isAnswered && verdict?.rating != Rating.AGAIN
+
+        /** Only once the user has seen that they are right. */
+        val offersKnown get() = canKnow && !isRemoved && (isRight || isFlipped)
         val isGap get() = track.track.kind == TrackKind.GAP
 
         /** The app made it from an example, and can have been mistaken. */
@@ -164,7 +167,21 @@ class SessionViewModel(
         }
     }
 
-    fun know(question: SessionUi.Question) = act(question) { move(R.string.known) { arrive(runner.know()) } }
+    /** The user knew it before they ever saw it here. */
+    fun know(question: SessionUi.Question) =
+        act(question) {
+            val then = next
+            if (question.offersKnown) {
+                move(R.string.known) {
+                    if (then == null) return@move arrive(runner.know())
+                    val planned = then.await()
+                    if (planned is SessionUi.NotSaved) return@move planned
+                    val state = runner.knowAnswered(question.exercise.trackId)
+                    // Kurt has grown already, and that is still to be shown.
+                    planned as? SessionUi.Over ?: arrive(state)
+                }
+            }
+        }
 
     /** Takes the exercise out of study for good. */
     fun remove(question: SessionUi.Question) =

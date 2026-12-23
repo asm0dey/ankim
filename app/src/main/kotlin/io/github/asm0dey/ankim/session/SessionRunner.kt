@@ -54,7 +54,10 @@ data class SessionState(
     /** How many tracks were answered right in the end. */
     val done: Int,
     val total: Int,
-    /** Whether [SessionRunner.know] is possible: none of the item's tracks was ever answered. */
+    /**
+     * Whether none of the item's tracks was ever answered. Then [SessionRunner.know] is possible, and after a right answer
+     * [SessionRunner.knowAnswered].
+     */
     val canKnow: Boolean,
     /** Whether the session is over and something was studied or known: it is time for [SessionRunner.finish]. */
     val canFinish: Boolean,
@@ -170,15 +173,59 @@ class SessionRunner(
         onShown { current, next ->
             val plan = current.plan
             if (!current.canKnow) return@onShown plan
-            val now = clock.millis()
-            val result = fsrs().next(null, 0f, Rating.EASY)
-            val known = current.tracks.filter { !it.removed }.map { it.after(result, now, Rating.EASY).copy(startedAt = now) }
-            dao.recordAnswers(known.map { Review(0, it.id, now, Rating.EASY, durationMs = 0, current.session.id) }, known)
-            val rest = plan.left.drop(1)
-            val today = studyDay(clock.instant(), clock.zone)
-            val another = dao.anotherNewTrack(today.startMs(), today.endMs(), next.deckId, current.session.id, rest)
-            plan.copy(left = listOfNotNull(another) + rest, answers = plan.answers + 1, known = plan.known + 1)
+            recordKnown(current.tracks, clock.millis(), current.session.id, answered = null)
+            val left = withAnother(plan.left.drop(1), next.deckId, current.session.id)
+            plan.copy(left = left, answers = plan.answers + 1, known = plan.known + 1)
         }
+
+    /**
+     * Like [know], but after the first answer to the item, which was right and was given to [trackId]. That answer becomes the
+     * one of a known item. Does nothing if it wasn't like that. A session that is finished stays as it is.
+     */
+    suspend fun knowAnswered(trackId: Long): SessionState =
+        mutex.withLock {
+            show(
+                db.write {
+                    val current = load(checkNotNull(dao.lastSession()) { "There is no session" })
+                    val session = current.session
+                    val track = dao.studyTracks(listOf(trackId)).singleOrNull() ?: return@write current
+                    val tracks = dao.tracks(track.track.itemId)
+                    val answer = dao.reviews(trackId).singleOrNull()
+                    val isFirst = !track.track.imported && tracks.all { it.id == trackId || it.lastReviewAt == null }
+                    val isRight = answer?.rating == Rating.GOOD || answer?.rating == Rating.HARD
+                    if (answer == null || !isRight || !isFirst || answer.sessionId != session.id) return@write current
+                    recordKnown(tracks, answer.at, session.id, answer)
+                    if (session.finishedAt != null) return@write current
+                    val plan = current.plan
+                    val left = withAnother(plan.left, track.deckId, session.id)
+                    save(load(session.copy(plan = plan.copy(left = left, done = plan.done - 1, known = plan.known + 1).toJson())))
+                },
+            )
+        }
+
+    /** Within a transaction, for all [tracks] of an item. One of them can have been [answered] already. */
+    private suspend fun recordKnown(
+        tracks: List<Track>,
+        at: Long,
+        sessionId: Long,
+        answered: Review?,
+    ) {
+        val result = fsrs().next(null, 0f, Rating.EASY)
+        val known = tracks.filter { !it.removed }.map { it.after(result, at, Rating.EASY).copy(startedAt = at) }
+        val others = known.filter { it.id != answered?.trackId }
+        dao.recordAnswers(others.map { Review(0, it.id, at, Rating.EASY, durationMs = 0, sessionId) }, known)
+        if (answered != null) dao.markKnown(answered.id)
+    }
+
+    /** [left] after a new item that takes the place of a known one, if there is any. */
+    private suspend fun withAnother(
+        left: List<Long>,
+        deckId: Long,
+        sessionId: Long,
+    ): List<Long> {
+        val today = studyDay(clock.instant(), clock.zone)
+        return listOfNotNull(dao.anotherNewTrack(today.startMs(), today.endMs(), deckId, sessionId, left)) + left
+    }
 
     /**
      * Changes the plan by an answer to the question on the screen. Records nothing if that was answered already, or can't be

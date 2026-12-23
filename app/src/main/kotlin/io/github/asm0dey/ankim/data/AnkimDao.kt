@@ -348,6 +348,10 @@ abstract class AnkimDao {
     @Query("SELECT * FROM Review WHERE trackId = :trackId ORDER BY at, id")
     abstract suspend fun reviews(trackId: Long): List<Review>
 
+    /** For an answer that turned out to be one for a known item. */
+    @Query("UPDATE Review SET rating = 'EASY' WHERE id = :id")
+    abstract suspend fun markKnown(id: Long)
+
     @Query("SELECT EXISTS (SELECT 1 FROM Deck)")
     abstract suspend fun hasDeck(): Boolean
 

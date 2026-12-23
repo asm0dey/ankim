@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -222,7 +221,6 @@ private fun QuestionScreen(
                     onEnter = { check(isEnter = true) },
                     onFlip = { model.flip(question) },
                     onRate = { if (model.rate(question, it)) feel(it) },
-                    onKnow = { if (model.know(question)) typed.clearText() },
                     onListen = { model.say(question) },
                     onCantListen = { model.cantListen(question) },
                     onRule = { rule = question.item.note },
@@ -234,6 +232,7 @@ private fun QuestionScreen(
                             question,
                             Modifier.heightIn(max = highestPanel),
                             onContinue = { model.goOn(question) },
+                            onKnow = { model.know(question) },
                             onRule = { rule = question.item.note },
                             onWrong = { model.remove(question) },
                         )
@@ -244,7 +243,12 @@ private fun QuestionScreen(
                     }
 
                     question.isFlipped -> {
-                        FlipButtons(question, onRate = { if (model.rate(question, it)) feel(it) }, onWrong = { model.remove(question) })
+                        FlipButtons(
+                            question,
+                            onRate = { if (model.rate(question, it)) feel(it) },
+                            onKnow = { model.know(question) },
+                            onWrong = { model.remove(question) },
+                        )
                     }
                 }
             }
@@ -320,7 +324,6 @@ private fun Middle(
     onEnter: () -> Unit,
     onFlip: () -> Unit,
     onRate: (Boolean) -> Unit,
-    onKnow: () -> Unit,
     onListen: () -> Unit,
     onCantListen: () -> Unit,
     onRule: () -> Unit,
@@ -328,7 +331,6 @@ private fun Middle(
 ) {
     val exercise = question.exercise
     val isHidden = question.saysFirst && !isQuiet && !question.isAnswered
-    val isAsking = !question.isAnswered && !question.isFlipped
     val title = title(question, isHidden)
     val picture = question.picture.takeIf { question.isAnswered }
     AbovePicture(
@@ -340,20 +342,12 @@ private fun Middle(
     ) {
         // After the answer a picture needs the room more.
         if (picture == null) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    title,
-                    // As high as the button beside it, so that nothing jumps when that goes away.
-                    Modifier.heightIn(min = 48.dp).wrapContentHeight().semantics { heading() },
-                    color = MaterialTheme.colorScheme.onBackground,
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                if (question.canKnow && isAsking) QuietButton(stringResource(R.string.i_know_this), onKnow)
-            }
+            Text(
+                title,
+                Modifier.semantics { heading() },
+                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.headlineSmall,
+            )
         }
         when (exercise) {
             is Exercise.Pick -> {
@@ -421,8 +415,10 @@ private fun title(
 private fun FlipButtons(
     question: SessionUi.Question,
     onRate: (Boolean) -> Unit,
+    onKnow: () -> Unit,
     onWrong: () -> Unit,
-) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    if (question.offersKnown) QuietButton(stringResource(R.string.i_know_this), onKnow)
     if (question.canBeWrong) QuietButton(stringResource(R.string.exercise_wrong), onWrong)
     Row(Modifier.bottom(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         ClayButton(stringResource(R.string.forgot), { onRate(false) }, Modifier.weight(1f))
@@ -438,6 +434,7 @@ private fun VerdictPanel(
     question: SessionUi.Question,
     modifier: Modifier,
     onContinue: () -> Unit,
+    onKnow: () -> Unit,
     onRule: () -> Unit,
     onWrong: () -> Unit,
 ) {
@@ -471,6 +468,7 @@ private fun VerdictPanel(
                 )
             for (line in lines) Text(line, color = scheme.onSurface, style = typography.bodyLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                if (question.offersKnown) QuietButton(stringResource(R.string.i_know_this), onKnow)
                 if (question.item.note != null) QuietButton(stringResource(R.string.show_rule), onRule)
                 if (question.canBeWrong && !question.isRemoved) QuietButton(stringResource(R.string.exercise_wrong), onWrong)
             }
