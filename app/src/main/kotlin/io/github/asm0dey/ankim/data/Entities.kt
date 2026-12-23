@@ -95,7 +95,7 @@ data class Item(
     val sourceKey: String,
     val deckId: Long,
     val kind: ItemKind,
-    /** The order in which new items are studied. */
+    /** The place in the deck file. */
     val position: Int,
     val front: String,
     val back: String,

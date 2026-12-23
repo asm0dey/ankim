@@ -98,6 +98,7 @@ private const val IS_UNLOCKED = """
 private const val FRESH_TRACKS = """
     $STUDY_TRACKS AND Track.startedAt IS NULL AND (Track.queuedAt IS NOT NULL OR ($IS_UNLOCKED))
     AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND startedAt < :dayEnd AND NOT imported)
+    AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE lastReviewAt >= :dayStart AND lastReviewAt < :dayEnd)
 """
 
 /**
@@ -144,7 +145,7 @@ abstract class AnkimDao {
         dayStart: Long,
     ): List<StudyTrack>
 
-    /** Queued tracks that were never studied, without those of items that already began one on this day. */
+    /** Queued tracks that were never studied, without those of items that were already asked on this day. */
     @Query("$FRESH_TRACKS ORDER BY $MIXED, Track.id")
     abstract suspend fun freshTracks(
         dayStart: Long,
@@ -298,14 +299,17 @@ abstract class AnkimDao {
     )
     abstract suspend fun score(sessionId: Long): Score
 
-    /** Like [score], for all answers from [from] on. */
+    /** Like [score], for all answers of a time. */
     @Query(
         """
         SELECT count(DISTINCT trackId) AS answered, count(DISTINCT CASE rating WHEN 'AGAIN' THEN trackId END) AS missed
-        FROM Review WHERE at >= :from AND rating != 'EASY'
+        FROM Review WHERE at >= :from AND at < :until AND rating != 'EASY'
         """,
     )
-    abstract suspend fun scoreSince(from: Long): Score
+    abstract suspend fun scoreBetween(
+        from: Long,
+        until: Long,
+    ): Score
 
     /** When the first session of each day began, of those from [since] on. Only finished ones, as for Kurt. */
     @Query(

@@ -524,6 +524,23 @@ class SessionScreenTest {
     }
 
     @Test
+    fun `when the last word can't be saved as known, the next session can still be left`() {
+        data { dog() }
+        start()
+        tap("der")
+        await("Right!")
+        until { model!!.isOver }
+        val repair = study.refuse("UPDATE OF rating ON Review")
+        tap("I know this")
+        await("That didn't work")
+        repair()
+        data { plain() }
+        tap("Try again")
+        await("Front")
+        compose.runOnIdle { model!!.isOver } shouldBe false
+    }
+
+    @Test
     fun `whoever was wrong didn't know it, also when they are right later`() {
         data { dog() }
         start()

@@ -1130,6 +1130,31 @@ class SessionRunnerTest {
         }
 
     @Test
+    fun `new cards come mixed, and a session without an answer begins with the same one later`() =
+        runBlocking<Unit> {
+            study.words(study.deck("A"), 200)
+            study.words(study.deck("Due"), 5) { if (it.kind == TrackKind.UNDERSTAND) it.studied().copy(imported = true) else it }
+            val runner = study.runner()
+            val first = runner.startOrResume(Mode.PRACTICE)
+            val new = dao.studyTracks(planned()).map { it.track.id }.filter { it <= 400 }
+            new shouldHaveSize 9
+            // In the file they were the first 9, with 2 tracks each.
+            new.count { it <= 18 } shouldBeLessThan 3
+            clock.pass(Duration.ofHours(3))
+            study.runner().startOrResume(Mode.PRACTICE) shouldBe first
+        }
+
+    @Test
+    fun `a word that was asked today opens nothing more on that day`() =
+        runBlocking<Unit> {
+            study.word(study.deck("A"), "word") { if (it.kind == TrackKind.UNDERSTAND) it.studied(s90 = 2f) else it }
+            val runner = study.runner()
+            runner.finishAll(runner.startOrResume(Mode.PRACTICE)) shouldHaveSize 1
+            runner.finish()
+            runner.today() shouldBe Today.NEW_TOMORROW
+        }
+
+    @Test
     fun `when every card was right today, none is asked again on that day`() =
         runBlocking<Unit> {
             study.words(study.deck("A"), 3)

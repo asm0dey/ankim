@@ -210,7 +210,11 @@ class SessionViewModel(
 
     /** What was saved is in the database, so the session goes on where that ends. */
     fun tryAgain() {
-        if (ui is SessionUi.NotSaved && !isMoving) move { arrive(runner.startOrResume(mode)) }
+        if (ui is SessionUi.NotSaved && !isMoving) {
+            // It can be the next session that starts.
+            isOver = false
+            move { arrive(runner.startOrResume(mode)) }
+        }
     }
 
     fun switchMode(question: SessionUi.Question) =

@@ -321,7 +321,7 @@ class SessionRunner(
         // Whoever goes on after a session wants more than that.
         val sessionsToday = dao.sessionsFinishedBetween(dayStart, today.endMs())
         val size = sessionSize(load)
-        val score = dao.scoreSince(dayStart)
+        val score = dao.scoreBetween(dayStart, today.endMs())
         val extra = if (sessionsToday > 0 && !isPaused) extraStarts(load, score.answered, score.missed) else 0
 
         val fresh = if (extra > 0 || limit > load.newToday) freshInTurns(today) else emptyList()
@@ -343,7 +343,8 @@ class SessionRunner(
         // There can be thousands of early ones, so they are only read when there is room.
         val picked = pick(emptyList()).takeIf { it.size == size } ?: pick(dao.earlyTracks(nowMs, dayStart).withRecall())
         // Cards that were learned together are due together, and nobody should know them by their order.
-        return picked.shuffled(Random(dayStart + sessionsToday))
+        // By id first, or else the order would change with the time of the day.
+        return picked.sortedBy { it.id }.shuffled(Random(dayStart + sessionsToday))
     }
 
     private suspend fun freshInTurns(today: LocalDate): List<FreshTrack> {
