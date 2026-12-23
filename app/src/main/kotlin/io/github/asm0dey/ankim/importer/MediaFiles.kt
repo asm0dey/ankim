@@ -11,10 +11,18 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /** Left free for the database and for the rest of the phone. */
-private const val SPARE_BYTES = 32L shl 20
+internal const val SPARE_BYTES = 32L shl 20
 private const val BUFFER_BYTES = 1 shl 16
 
-private val mediaName = Regex("[0-9a-f]{64}")
+internal val mediaName = Regex("[0-9a-f]{64}")
+
+internal fun deleteUnusedMedia(
+    directory: File,
+    inUse: List<String>,
+) {
+    val names = inUse.toSet()
+    directory.listFiles { file -> mediaName.matches(file.name) && file.name !in names }?.forEach(File::delete)
+}
 
 /** Copies media out of the deck file, first into a directory of their own. Until [isCommitted], [close] undoes everything. */
 internal class MediaFiles(
@@ -37,8 +45,7 @@ internal class MediaFiles(
     @SuppressLint("UsableSpace")
     fun clear(inUse: List<String>) {
         staging.deleteRecursively()
-        val names = inUse.toSet()
-        directory.listFiles { file -> mediaName.matches(file.name) && file.name !in names }?.forEach(File::delete)
+        deleteUnusedMedia(directory, inUse)
         staging.mkdirs()
         spare = directory.usableSpace - SPARE_BYTES
         if (spare <= 0) throw NotEnoughSpace()

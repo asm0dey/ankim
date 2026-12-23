@@ -64,8 +64,8 @@ private const val MILLIS_PER_DAY = 86_400_000.0
 private const val INDEXED = 0.15f
 private const val COPIED = 0.8f
 
-/** One import at a time: each clears what an earlier one left behind. */
-private val importing = Mutex()
+/** One import at a time: each clears what an earlier one left behind. Whatever else needs all media waits for it, too. */
+internal val importing = Mutex()
 
 /**
  * Adds decks to the database, or updates them. An import that fails or is cancelled changes nothing. Media are stored in
@@ -93,10 +93,12 @@ class DeckImporter(
         val types = pkg.noteTypes.associateBy { it.id }
         val mappingOf = mappings.associateBy { it.noteTypeKey }
         val targets = decks.distinctBy { it.name }
+        val numbers = targets.withIndex().associate { (number, choice) -> choice.name to number }
+        val chosen = HashMap<Long, Int>()
+        for (choice in decks) for (id in choice.ankiDeckIds) chosen.putIfAbsent(id, numbers.getValue(choice.name))
         val places = HashMap<Long, Place>()
         pkg.decks.sortedWith(compareBy(naturalOrder) { it.name }).forEachIndexed { rank, deck ->
-            val choice = decks.find { deck.id in it.ankiDeckIds } ?: return@forEachIndexed
-            places[deck.id] = Place(targets.indexOfFirst { it.name == choice.name }, rank)
+            places[deck.id] = Place(chosen[deck.id] ?: return@forEachIndexed, rank)
         }
         val total = pkg.decks.filter { it.id in places }.sumOf { it.noteCount }
         return run(pkg, targets, mappings, total, onProgress) { check ->
@@ -153,6 +155,23 @@ class DeckImporter(
                 }.also { onProgress(1f) }
             }
         }
+}
+
+/**
+ * Takes a deck away for good, with its progress and the media that no other deck uses. Waits for a running import.
+ *
+ * What was chosen for note types goes, too, or a deck that was imported with wrong choices could never get right ones.
+ */
+suspend fun removeDeck(
+    db: AnkimDatabase,
+    mediaDir: File,
+    id: Long,
+) = importing.withLock {
+    db.withTransaction {
+        db.dao().deleteDeck(id)
+        db.dao().deleteMappings()
+    }
+    withContext(Dispatchers.IO) { deleteUnusedMedia(mediaDir, db.dao().usedMedia()) }
 }
 
 /** Where a note belongs: the number of the chosen deck, and the place of its Anki deck among all decks of the file. */

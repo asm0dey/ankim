@@ -1,23 +1,15 @@
 package io.github.asm0dey.ankim.ui
 
+import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -27,9 +19,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.github.asm0dey.ankim.AppContainer
 import io.github.asm0dey.ankim.Finished
-import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.Mode
-import io.github.asm0dey.ankim.ui.theme.ClayButton
+import io.github.asm0dey.ankim.importer.ImportState
+import io.github.asm0dey.ankim.importer.detectLanguage
 
 private const val HOME = "home"
 private const val SESSION = "session/{$MODE}"
@@ -40,9 +32,13 @@ private fun session(mode: Mode) = "session/$mode"
 
 private const val FADE = 200
 
-/** All screens. Home is always at the bottom. */
+/** All screens. Home is always at the bottom. A file that another app has [opened] goes to the import. */
 @Composable
-fun AnkimNav(app: AppContainer) {
+fun AnkimNav(
+    app: AppContainer,
+    opened: Uri? = null,
+    onOpened: () -> Unit = {},
+) {
     val nav = rememberNavController()
 
     fun study(mode: Mode) = nav.navigate(session(mode)) { popUpTo(HOME) }
@@ -56,9 +52,12 @@ fun AnkimNav(app: AppContainer) {
             val model = viewModel { HomeViewModel(app.db.dao(), app.clock) }
             // Each time that it is shown: a session, or the night, may have changed Kurt.
             LaunchedEffect(entry) { entry.repeatOnLifecycle(Lifecycle.State.STARTED) { model.load() } }
+            val adding by app.importJob.state.collectAsStateWithLifecycle()
+            LaunchedEffect(adding is ImportState.Done) { if (adding is ImportState.Done) model.load() }
             model.home?.let { home ->
                 HomeScreen(
                     home,
+                    adding,
                     onStudy = { mode -> entry.ifInFront { study(mode) } },
                     onAddDeck = { entry.ifInFront { nav.navigate(IMPORT) } },
                 )
@@ -88,7 +87,18 @@ fun AnkimNav(app: AppContainer) {
                 )
             }
         }
-        composable(IMPORT) { entry -> ImportPlaceholder { entry.ifInFront(::home) } }
+        composable(IMPORT) { entry ->
+            val context = LocalContext.current.applicationContext
+            val model = viewModel { ImportViewModel(app.db.dao(), app.deckFiles, app.importJob) { detectLanguage(context, it) } }
+            LaunchedEffect(opened) {
+                opened?.let(model::open)
+                onOpened()
+            }
+            ImportScreen(model, onLeave = { entry.ifInFront(::home) })
+        }
+    }
+    LaunchedEffect(opened) {
+        if (opened != null && nav.currentDestination?.route != IMPORT) nav.navigate(IMPORT) { popUpTo(HOME) }
     }
 }
 
@@ -96,17 +106,3 @@ fun AnkimNav(app: AppContainer) {
 private fun NavBackStackEntry.ifInFront(action: () -> Unit) {
     if (lifecycle.currentState == Lifecycle.State.RESUMED) action()
 }
-
-@Composable
-private fun ImportPlaceholder(onBack: () -> Unit) =
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
-    ) {
-        Text(
-            stringResource(R.string.import_later),
-            color = MaterialTheme.colorScheme.onBackground,
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        ClayButton(stringResource(R.string.back_home), onBack, Modifier.fillMaxWidth(), primary = true)
-    }

@@ -120,6 +120,82 @@
     <string name="end_done">Done for today</string>
     <string name="end_more">One more session</string>
 
-    <string name="import_later">Adding decks comes next. Kurt can hardly wait.</string>
+    <!-- Adding a deck -->
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="next">Next</string>
+    <string name="search">Search</string>
+    <string name="import_title">Add a deck</string>
+    <string name="import_what">Choose an Anki deck (.apkg or .colpkg), or a text file with cards written as “Q:” and “A:”.</string>
+    <string name="import_where">You can export decks from Anki, or find shared ones on ankiweb.net. They bring their pictures and sounds along.</string>
+    <string name="import_choose">Choose a file</string>
+    <string name="import_other">Choose another file</string>
+    <string name="import_cancelled">Cancelled. Nothing was changed.</string>
+    <string name="import_reading">Reading the file…</string>
+    <string name="import_looking">Looking at the cards…</string>
+    <string name="import_which">Which decks do you want?</string>
+    <string name="import_tick_hint">Each ticked branch becomes one deck. You can switch decks on and off later.</string>
+    <string name="import_tick_some">Tick at least one deck.</string>
+    <string name="import_own_deck">becomes a deck</string>
+    <string name="import_open">Show the decks in %s</string>
+    <string name="import_close">Hide the decks in %s</string>
+    <plurals name="import_notes">
+        <item quantity="one">%d note</item>
+        <item quantity="other">%d notes</item>
+    </plurals>
+    <plurals name="import_decks">
+        <item quantity="one">%d deck</item>
+        <item quantity="other">%d decks</item>
+    </plurals>
+    <string name="import_total">%1$s, %2$s</string>
+    <string name="import_language">What language does this deck teach?</string>
+    <string name="import_languages">What language does each deck teach?</string>
+    <string name="import_language_why">It chooses the voice that reads cards aloud.</string>
+    <string name="import_no_language">None</string>
+    <string name="import_all_the_same">Use %s for all</string>
+    <string name="import_text_deck">Cards</string>
+    <string name="import_cards_title">What is on these cards?</string>
+    <string name="import_cards_of">Kind of card %1$d of %2$d: %3$s</string>
+    <string name="import_words">Practice as words</string>
+    <string name="import_words_detail">You pick, type and hear them, in both directions.</string>
+    <string name="import_not_words">These aren\'t words</string>
+    <string name="import_not_words_detail">You see each card as it is in the deck and flip it. If it has a gap, you fill that.</string>
+    <string name="import_fixed_words">These cards are in Ankim already, and you practice them as words.</string>
+    <string name="import_fixed_cards">These cards are in Ankim already, as they are in the deck.</string>
+    <string name="import_word">Word</string>
+    <string name="import_meaning">Meaning</string>
+    <string name="import_swap">Swap</string>
+    <string name="import_extras">Also practice</string>
+    <string name="import_extra_example">for example, %s</string>
+    <string name="import_sample_skipped">A side is empty, so this one is skipped.</string>
+    <string name="import_no_text">Picture or sound</string>
+    <string name="import_add">Add</string>
+    <string name="import_channel">Adding decks</string>
+    <string name="import_adding">Adding your cards…</string>
+    <string name="import_cancelling">Cancelling…</string>
+    <string name="import_leave">You can leave this screen, or study. Kurt carries on.</string>
+    <string name="import_percent">%d%%</string>
+    <string name="import_done">Done!</string>
+    <plurals name="import_added">
+        <item quantity="one">%d added</item>
+        <item quantity="other">%d added</item>
+    </plurals>
+    <plurals name="import_updated">
+        <item quantity="one">%d updated</item>
+        <item quantity="other">%d updated</item>
+    </plurals>
+    <plurals name="import_skipped">
+        <item quantity="one">%d skipped because a side was empty</item>
+        <item quantity="other">%d skipped because a side was empty</item>
+    </plurals>
+    <string name="import_nothing_new">Everything in this file was here already. Your progress is as it was.</string>
+    <string name="import_failed">That didn\'t work</string>
+    <string name="import_unchanged">Nothing was changed.</string>
+    <string name="import_no_space">Not enough space</string>
+    <string name="import_no_space_detail">There is nothing wrong with the file, but your phone is full. Free some space and try again.</string>
+    <string name="home_add_another">Add a deck</string>
+    <string name="home_adding">Adding cards…</string>
+    <string name="home_added">Cards added</string>
+    <string name="home_not_added">Cards not added</string>
 </resources>
 

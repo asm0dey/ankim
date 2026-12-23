@@ -342,6 +342,15 @@ abstract class AnkimDao {
     @Query("SELECT * FROM Deck WHERE name = :name ORDER BY id LIMIT 1")
     abstract suspend fun deck(name: String): Deck?
 
+    @Query("SELECT * FROM Deck ORDER BY id")
+    abstract suspend fun decks(): List<Deck>
+
+    @Query("UPDATE Deck SET enabled = :enabled WHERE id = :id")
+    abstract suspend fun setEnabled(
+        id: Long,
+        enabled: Boolean,
+    )
+
     @Query("UPDATE Deck SET language = :language WHERE id = :id")
     abstract suspend fun setLanguage(
         id: Long,
@@ -350,6 +359,12 @@ abstract class AnkimDao {
 
     @Upsert
     abstract suspend fun saveMappings(mappings: List<NoteMapping>)
+
+    @Query("SELECT * FROM NoteMapping")
+    abstract suspend fun mappings(): List<NoteMapping>
+
+    @Query("DELETE FROM NoteMapping")
+    abstract suspend fun deleteMappings()
 
     @Query("SELECT id, sourceKey FROM Item")
     abstract suspend fun itemKeys(): List<ItemKey>

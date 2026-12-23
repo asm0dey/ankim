@@ -16,6 +16,8 @@ import io.github.asm0dey.ankim.data.KurtRow
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.TrackKind
 import io.github.asm0dey.ankim.fsrs.Rating
+import io.github.asm0dey.ankim.importer.ImportState
+import io.github.asm0dey.ankim.importer.ImportSummary
 import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.studyDay
 import io.github.asm0dey.ankim.session.StudyFixture
@@ -43,6 +45,7 @@ class HomeScreenTest {
     private var home by mutableStateOf<Home?>(null)
     private val chosen = mutableListOf<Mode>()
     private var addsDeck = false
+    private var adding by mutableStateOf<ImportState>(ImportState.Idle)
     private val today get() = studyDay(study.clock.instant(), study.clock.zone)
 
     /** The home screen of someone with this Kurt, who last studied [daysAgo]. */
@@ -58,7 +61,7 @@ class HomeScreenTest {
             study.prepare()
             load()
         }
-        compose.setContent { AnkimTheme { Surface { home?.let { HomeScreen(it, chosen::add) { addsDeck = true } } } } }
+        compose.setContent { AnkimTheme { Surface { home?.let { HomeScreen(it, adding, chosen::add) { addsDeck = true } } } } }
     }
 
     private suspend fun load() {
@@ -103,6 +106,23 @@ class HomeScreenTest {
         compose.onAllNodes(hasClickAction()).fetchSemanticsNodes() shouldHaveSize 1
         compose.onNodeWithText("Add your first deck").performClick()
         addsDeck shouldBe true
+    }
+
+    @Test
+    fun `another deck can be added, and an import is never lost from sight`() {
+        show()
+        compose.onNodeWithText("Add a deck").performClick()
+        addsDeck shouldBe true
+        for (
+        (state, words) in listOf(
+            ImportState.Running(0.5f) to "Adding cards…",
+            ImportState.Done(ImportSummary(1, 0, 0)) to "Cards added",
+            ImportState.Failed(null) to "Cards not added",
+        )
+        ) {
+            adding = state
+            isShown(words)
+        }
     }
 
     @Test

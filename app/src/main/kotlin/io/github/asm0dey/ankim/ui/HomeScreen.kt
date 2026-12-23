@@ -36,6 +36,7 @@ import androidx.lifecycle.ViewModel
 import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.AnkimDao
 import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.KurtToday
 import io.github.asm0dey.ankim.kurt.Mood
@@ -73,6 +74,8 @@ class HomeViewModel(
 @Composable
 fun HomeScreen(
     home: Home,
+    /** Of the import that goes on, or whose end the user hasn't seen. */
+    adding: ImportState,
     onStudy: (Mode) -> Unit,
     onAddDeck: () -> Unit,
 ) {
@@ -82,6 +85,8 @@ fun HomeScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val add = addLabel(adding)
+            if (home.hasDeck || add != R.string.home_add_another) QuietButton(stringResource(add), onAddDeck)
             Note(home)
             KurtScene(home.today)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -108,6 +113,14 @@ fun HomeScreen(
         }
     }
 }
+
+private fun addLabel(adding: ImportState) =
+    when (adding) {
+        ImportState.Idle, ImportState.Cancelled -> R.string.home_add_another
+        is ImportState.Running -> R.string.home_adding
+        is ImportState.Done -> R.string.home_added
+        is ImportState.Failed -> R.string.home_not_added
+    }
 
 private fun mainLabel(left: Mode?) =
     when (left) {

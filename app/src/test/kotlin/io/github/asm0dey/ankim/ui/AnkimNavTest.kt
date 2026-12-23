@@ -67,9 +67,9 @@ class AnkimNavTest {
     @Test
     fun `from the first deck to a longer Kurt`() {
         tap("Add your first deck")
-        await("Adding decks comes next. Kurt can hardly wait.")
+        await("Choose a file")
         addDeck()
-        tap("Back to Kurt")
+        tap("Back")
         tap("Practice, 4 min")
         compose.waitUntil(timeoutMillis = 5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasSetTextAction()).performTextInput("l")

@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- For the progress of an import, and for Kurt's reminders -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Without this, Android 11 and later hide the phone's voice from the app -->
     <queries>
         <intent>
@@ -18,12 +22,80 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Deck files in other apps. Android has no type for them, so most call them any file, or a zip. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/vnd.anki" />
+                <data android:mimeType="application/apkg" />
+                <data android:mimeType="application/x-apkg" />
+                <data android:mimeType="application/colpkg" />
+                <data android:mimeType="application/x-colpkg" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+            </intent-filter>
+            <!-- Whatever the type is called, if the address ends like the file. One pattern for each dot in the name. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.apkg" />
+                <data android:pathPattern=".*\\..*\\.apkg" />
+                <data android:pathPattern=".*\\..*\\..*\\.apkg" />
+                <data android:pathPattern=".*\\.colpkg" />
+                <data android:pathPattern=".*\\..*\\.colpkg" />
+                <data android:pathPattern=".*\\..*\\..*\\.colpkg" />
+                <data android:pathPattern=".*\\.md" />
+                <data android:pathPattern=".*\\..*\\.md" />
+                <data android:pathPattern=".*\\..*\\..*\\.md" />
+            </intent-filter>
+            <!-- The same for apps that give no type at all -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.apkg" />
+                <data android:pathPattern=".*\\..*\\.apkg" />
+                <data android:pathPattern=".*\\..*\\..*\\.apkg" />
+                <data android:pathPattern=".*\\.colpkg" />
+                <data android:pathPattern=".*\\..*\\.colpkg" />
+                <data android:pathPattern=".*\\..*\\..*\\.colpkg" />
+                <data android:pathPattern=".*\\.md" />
+                <data android:pathPattern=".*\\..*\\.md" />
+                <data android:pathPattern=".*\\..*\\..*\\.md" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.anki" />
+                <data android:mimeType="application/apkg" />
+                <data android:mimeType="application/x-apkg" />
+                <data android:mimeType="application/colpkg" />
+                <data android:mimeType="application/x-colpkg" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+            </intent-filter>
         </activity>
+
+        <!-- The import. WorkManager brings the service, Android 14 wants its type. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <!-- AnkimApp configures WorkManager -->
         <provider

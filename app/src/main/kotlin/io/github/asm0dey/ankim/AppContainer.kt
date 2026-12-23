@@ -13,6 +13,9 @@ import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.fsrs.Fsrs
+import io.github.asm0dey.ankim.importer.DeckFiles
+import io.github.asm0dey.ankim.importer.ImportJob
+import io.github.asm0dey.ankim.importer.ImportWorker
 import io.github.asm0dey.ankim.session.SessionEnd
 import io.github.asm0dey.ankim.session.SessionRunner
 import io.github.asm0dey.ankim.session.TuneWorker
@@ -37,6 +40,9 @@ class AppContainer(
     val voice = Voice(context, mediaDir)
     val runner = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, voice::canSpeak)
     val tuner = Tuner(db, settings, clock)
+
+    val deckFiles = DeckFiles(context.contentResolver, File(context.cacheDir, "import")).also { it.clear() }
+    val importJob = ImportJob(context, db, { Fsrs(settings.fsrsParameters.first()) }, mediaDir)
 
     /** The session that has just ended, for the screen that says so. */
     var finished: Finished? = null
@@ -71,6 +77,7 @@ class AnkimApp :
         ): ListenableWorker? =
             when (workerClassName) {
                 TuneWorker::class.java.name -> TuneWorker(appContext, workerParameters, container.tuner)
+                ImportWorker::class.java.name -> ImportWorker(appContext, workerParameters, container.importJob)
                 else -> null
             }
     }

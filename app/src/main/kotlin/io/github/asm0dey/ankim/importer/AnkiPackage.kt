@@ -17,9 +17,12 @@ import kotlinx.serialization.protobuf.ProtoNumber
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.util.zip.ZipFile
+import kotlin.coroutines.cancellation.CancellationException
 
 /** [reason] is a sentence to show to the user. */
 class BadDeckFile(
@@ -65,7 +68,7 @@ data class AnkiCard(
 
 /**
  * An `.apkg` or `.colpkg` file. The file is untrusted: whatever is wrong with it surfaces as [BadDeckFile], from
- * [open], from [notes] and from reading the stream of [openMedia].
+ * [open], from [notes] and from reading the stream of [openMedia]. [open] throws [NotEnoughSpace] when the phone is full.
  */
 class AnkiPackage private constructor(
     private val zip: ZipFile,
@@ -109,7 +112,7 @@ class AnkiPackage private constructor(
 
     /** Null when the file has no media called [name]. */
     fun openMedia(name: String): InputStream? =
-        media[name]?.let { zip.unpack(it, isCurrent, MAX_MEDIA, "A picture or sound in this deck is too large: $name") }
+        media[name]?.let { zip.unpack(it, isCurrent, MAX_MEDIA) { BadDeckFile("A picture or sound in this deck is too large: $name") } }
 
     override fun close() {
         try {
@@ -120,10 +123,14 @@ class AnkiPackage private constructor(
     }
 
     companion object {
-        /** Unpacks into a new directory inside [workDir], which [close] removes. */
+        /**
+         * Unpacks into a new directory inside [workDir], which [close] removes. [check] is called often meanwhile, and can
+         * stop it with a [CancellationException].
+         */
         fun open(
             file: File,
             workDir: File,
+            check: () -> Unit = {},
         ): AnkiPackage =
             readable {
                 val isZip = file.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
@@ -137,10 +144,15 @@ class AnkiPackage private constructor(
 
                     val version = zip.version()
                     val isCurrent = version == CURRENT
-                    val database = zip.openDatabase(isCurrent, directory).also(opened::addFirst)
+                    val database = zip.openDatabase(isCurrent, directory, check).also(opened::addFirst)
                     val hasTables = database.checkTables()
                     val noteTypes = if (hasTables) database.noteTypes() else database.oldNoteTypes()
-                    if (noteTypes.any { it.fields.size > MAX_FIELDS }) throw BadDeckFile(TOO_LARGE)
+                    if (noteTypes.any { type ->
+                            type.fields.size > MAX_FIELDS || type.fields.any { it.length > MAX_FIELD_NAME }
+                        }
+                    ) {
+                        throw BadDeckFile(TOO_LARGE)
+                    }
                     AnkiPackage(
                         zip,
                         directory,
@@ -192,6 +204,12 @@ private const val MAX_EXTRA_FIELDS = 100
 /** Notes are filled up to the number of fields of their type. */
 private const val MAX_FIELDS = 1000
 
+/** They are stored with the user's choices, which have to be readable again. */
+private const val MAX_FIELD_NAME = 1000
+
+/** With less than this left, a failed write is the phone's fault. */
+private const val NO_SPACE = 1L shl 16
+
 private const val CHUNK_BYTES = 1 shl 20
 
 private const val MILLIS_PER_DAY = 86_400_000.0
@@ -201,6 +219,10 @@ private inline fun <T> readable(block: () -> T): T =
     try {
         block()
     } catch (e: BadDeckFile) {
+        throw e
+    } catch (e: NotEnoughSpace) {
+        throw e
+    } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         throw BadDeckFile(DAMAGED).apply { initCause(e) }
@@ -238,7 +260,7 @@ private inline fun <reified T> ByteArray.decode(): T = ProtoBuf.decodeFromByteAr
 private class LimitedInput(
     private val source: InputStream,
     private val limit: Long,
-    private val reason: String,
+    private val onTooMuch: () -> Exception,
 ) : InputStream() {
     private var count = 0L
 
@@ -254,7 +276,7 @@ private class LimitedInput(
     ): Int {
         val read = readable { source.read(buffer, offset, length) }
         if (read > 0) count += read
-        if (count > limit) throw BadDeckFile(reason)
+        if (count > limit) throw onTooMuch()
         return read
     }
 
@@ -266,16 +288,32 @@ private fun ZipFile.unpack(
     entryName: String,
     isZstd: Boolean,
     limit: Long,
-    reason: String,
+    onTooMuch: () -> Exception,
 ): InputStream? =
     readable {
         val packed = getEntry(entryName)?.let(::getInputStream) ?: return null
         // Not ZstdInputStream: Robolectric's Android 17 has a stub with that very name, which hides the library's.
-        LimitedInput(if (isZstd) ZstdInputStreamNoFinalizer(packed) else packed, limit, reason)
+        LimitedInput(if (isZstd) ZstdInputStreamNoFinalizer(packed) else packed, limit, onTooMuch)
     }
 
+/** Calls [check] with the size of each piece before writing it, which can stop it with an exception. */
+internal inline fun InputStream.copyChecked(
+    output: OutputStream,
+    check: (Int) -> Unit,
+) {
+    val buffer = ByteArray(COPY_BYTES)
+    while (true) {
+        val count = read(buffer)
+        if (count < 0) break
+        check(count)
+        output.write(buffer, 0, count)
+    }
+}
+
+internal const val COPY_BYTES = 1 shl 16
+
 private fun ZipFile.version(): Int {
-    val bytes = unpack("meta", false, MAX_LIST, DAMAGED)?.use { it.readBytes() } ?: return 0
+    val bytes = unpack("meta", false, MAX_LIST) { BadDeckFile(DAMAGED) }?.use { it.readBytes() } ?: return 0
     val version = bytes.decode<PackageMetadata>().version
     if (version > CURRENT) throw BadDeckFile("This deck was made by a newer version of Anki, which Ankim can't read yet.")
     return version
@@ -286,23 +324,31 @@ private fun ZipFile.version(): Int {
 private fun ZipFile.openDatabase(
     isCurrent: Boolean,
     directory: File,
+    check: () -> Unit,
 ): SQLiteDatabase {
     val free = directory.usableSpace / 2
-    val reason = if (free < MAX_DATABASE) "There isn't enough free space to unpack this deck." else TOO_LARGE
+    val onTooMuch = { if (free < MAX_DATABASE) NotEnoughSpace() else BadDeckFile(TOO_LARGE) }
     // Current files also have a `collection.anki2`, but its only note says to update Anki.
     val names = if (isCurrent) listOf("collection.anki21b") else listOf("collection.anki21", "collection.anki2")
     val packed =
-        names.firstNotNullOfOrNull { unpack(it, isCurrent, minOf(MAX_DATABASE, free), reason) }
+        names.firstNotNullOfOrNull { unpack(it, isCurrent, minOf(MAX_DATABASE, free), onTooMuch) }
             ?: throw BadDeckFile("There is no Anki deck in this file.")
     val file = File(directory, "collection.db")
-    packed.use { Files.copy(it, file.toPath()) }
+    packed.use { input ->
+        try {
+            file.outputStream().use { output -> input.copyChecked(output) { check() } }
+        } catch (e: IOException) {
+            // Reading only throws BadDeckFile, so this is the phone.
+            throw if (directory.usableSpace > NO_SPACE) e else NotEnoughSpace(e)
+        }
+    }
     val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
     // The default handler for corrupt files deletes them and logs. This one leaves it to the exception.
     return SQLiteDatabase.openDatabase(file.path, null, flags) {}
 }
 
 private fun ZipFile.media(isCurrent: Boolean): Map<String, String> {
-    val list = unpack("media", isCurrent, MAX_LIST, TOO_LARGE)?.use { it.readBytes() } ?: return emptyMap()
+    val list = unpack("media", isCurrent, MAX_LIST) { BadDeckFile(TOO_LARGE) }?.use { it.readBytes() } ?: return emptyMap()
     return buildMap {
         if (isCurrent) {
             list.decode<MediaEntries>().entries.forEachIndexed { index, entry -> putMedia(this, entry.name, "$index") }
