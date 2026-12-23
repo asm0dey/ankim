@@ -21,6 +21,8 @@ import io.github.asm0dey.ankim.kurt.finishSession
 import io.github.asm0dey.ankim.kurt.seenOn
 import io.github.asm0dey.ankim.kurt.startsAt
 import io.github.asm0dey.ankim.kurt.studyDay
+import io.github.asm0dey.ankim.session.SessionRunner
+import io.github.asm0dey.ankim.session.Today
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,7 @@ private const val LEARNING_DAYS = 14L
 /** Kurt's reminders: one alarm for the next one, and one notification. */
 class Reminders(
     private val context: Context,
+    private val runner: SessionRunner,
     private val dao: AnkimDao,
     private val settings: Settings,
     private val clock: Clock,
@@ -142,7 +145,8 @@ class Reminders(
 
     /** What can and should be shown now. */
     private suspend fun due(day: Day): Nudge? {
-        val canShow = day.isAtRisk && settings.remindersOn.first() && !areBlocked(context) && dao.decks().any { it.enabled }
+        val canShow =
+            day.isAtRisk && settings.remindersOn.first() && !areBlocked(context) && runner.today() == Today.EXERCISES
         return if (canShow) dueNudge(day.now, day.usual, day.evening, lastShown()) else null
     }
 

@@ -59,6 +59,16 @@ data class SessionState(
     val track: StudyTrack? = null,
 )
 
+/** What there is to study today. */
+enum class Today {
+    /** Practice has something in it. */
+    EXERCISES,
+
+    /** Only new cards are left, and the limit holds them back until tomorrow. */
+    NEW_TOMORROW,
+    NOTHING,
+}
+
 /** [answered] and [missed] count tracks. [missed] are those that were wrong at least once. */
 data class SessionEnd(
     val growth: Growth,
@@ -98,9 +108,9 @@ class SessionRunner(
                 db.withTransaction {
                     val now = clock.instant()
                     val today = studyDay(now, clock.zone)
-                    val last = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() }
+                    val last = leftOn(today)
                     val left = last?.let { load(it.copy(mode = mode)) }
-                    if (left != null && (left.plan.left.isNotEmpty() || left.plan.isStudied)) {
+                    if (left != null && left.plan.canGoOn) {
                         save(left)
                     } else {
                         val plan = Plan(plan(now, today).map { it.id }, done = 0, answers = 0, known = 0)
@@ -109,6 +119,21 @@ class SessionRunner(
                     }
                 }
             show(current)
+        }
+
+    /** For all who offer Practice, or say why there is none. Starts nothing. */
+    suspend fun today(): Today =
+        mutex.withLock {
+            db.withTransaction {
+                val now = clock.instant()
+                val today = studyDay(now, clock.zone)
+                val left = leftOn(today)?.let { load(it).plan }
+                when {
+                    left?.canGoOn == true || plan(now, today).isNotEmpty() -> Today.EXERCISES
+                    freshInTurns(today.plusDays(1)).isNotEmpty() -> Today.NEW_TOMORROW
+                    else -> Today.NOTHING
+                }
+            }
         }
 
     suspend fun switchMode(mode: Mode): SessionState =
@@ -196,6 +221,8 @@ class SessionRunner(
                 SessionEnd(growth, score.answered, score.missed, (planned - finished).coerceAtLeast(0))
             }
         }
+
+    private suspend fun leftOn(today: LocalDate) = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() }
 
     private suspend fun openSession() = checkNotNull(dao.lastSession()?.takeIf { it.finishedAt == null }) { "No session is open" }
 
@@ -357,6 +384,9 @@ internal data class Plan(
 ) {
     val total get() = done + left.size
     val isStudied get() = done + known > 0
+
+    /** Also when it only has to be finished. */
+    val canGoOn get() = left.isNotEmpty() || isStudied
 
     fun toJson() =
         JSONObject()

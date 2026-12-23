@@ -422,6 +422,37 @@ class SessionRunnerTest {
         }
 
     @Test
+    fun `it knows whether there is anything to study today`() =
+        runBlocking<Unit> {
+            val runner = study.runner()
+            runner.today() shouldBe Today.NOTHING
+            study.useUpNewCards()
+            runner.today() shouldBe Today.NOTHING
+            val deck = study.deck("Next")
+            study.words(deck, 2)
+            runner.today() shouldBe Today.NEW_TOMORROW
+            runner.startOrResume(Mode.PRACTICE).total shouldBe 0
+            clock.pass(Duration.ofDays(1))
+            runner.today() shouldBe Today.EXERCISES
+            dao.setEnabled(deck, false)
+            runner.today() shouldBe Today.NOTHING
+        }
+
+    @Test
+    fun `a session that only has to be finished is something to do today`() =
+        runBlocking<Unit> {
+            val runner = study.runner()
+            val deck = study.deck("A")
+            study.words(deck, 1)
+            runner.startOrResume(Mode.PRACTICE)
+            runner.right().canFinish shouldBe true
+            dao.setEnabled(deck, false)
+            runner.today() shouldBe Today.EXERCISES
+            runner.finish()
+            runner.today() shouldBe Today.NOTHING
+        }
+
+    @Test
     fun `a word opens its other tracks as it gets stronger, and starts one a day`() =
         runBlocking<Unit> {
             val extras = listOf(Extra("Article", "das", articles), Extra("Plural", "Häuser", emptyList()))

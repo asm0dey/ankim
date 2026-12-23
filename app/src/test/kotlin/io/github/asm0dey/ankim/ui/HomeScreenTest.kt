@@ -77,7 +77,7 @@ class HomeScreenTest {
     }
 
     private suspend fun load() {
-        home = HomeViewModel(study.dao, study.settings, study.clock).also { it.load() }.home
+        home = HomeViewModel(study.runner(), study.dao, study.settings, study.clock).also { it.load() }.home
     }
 
     private fun isShown(text: String) = compose.onNodeWithText(text, substring = true).assertIsDisplayed()
@@ -181,6 +181,41 @@ class HomeScreenTest {
     fun `a session without an answer is nothing to continue`() {
         show { runner().startOrResume(Mode.PRACTICE) }
         isShown("Practice, 4 min")
+    }
+
+    @Test
+    fun `without anything to study today it offers no practice, and promises no growth`() {
+        show(Kurt(12, 9, 20, 2)) { useUpNewCards() }
+        isShown("Today's new cards are done. More come tomorrow.")
+        compose.onNodeWithText("Practice", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Four minutes", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Flip cards").performClick()
+        chosen shouldContainExactly listOf(Mode.FLIP)
+
+        runBlocking {
+            study.dao.saveKurt(KurtRow(Kurt(12, 9, 20, 2, lastDay = today)))
+            load()
+        }
+        isShown("See you tomorrow!")
+        isShown("Today's new cards are done. More come tomorrow.")
+
+        study.clock.pass(Duration.ofDays(1))
+        runBlocking { load() }
+        isShown("Practice, 4 min")
+    }
+
+    @Test
+    fun `a session that has nothing left can't be continued`() {
+        show(Kurt(12, 9, 20, 2)) {
+            runner().run {
+                startOrResume(Mode.PRACTICE)
+                answer(Rating.AGAIN, 1_000)
+            }
+            dao.decks().forEach { dao.setEnabled(it.id, false) }
+        }
+        isShown("Nothing to study right now")
+        compose.onNodeWithText("Continue practicing").assertDoesNotExist()
+        isShown("Flip cards")
     }
 
     @Test

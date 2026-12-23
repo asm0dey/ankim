@@ -54,7 +54,7 @@ class AppContainer(
     val runner = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, voice::canSay)
     val tuner = Tuner(db, settings, clock)
 
-    val reminders = Reminders(context, db.dao(), settings, clock)
+    val reminders = Reminders(context, runner, db.dao(), settings, clock)
 
     val deckFiles = DeckFiles(context.contentResolver, File(context.cacheDir, "import")).also { it.clear() }
     val importJob = ImportJob(context, db, { Fsrs(settings.fsrsParameters.first()) }, mediaDir)

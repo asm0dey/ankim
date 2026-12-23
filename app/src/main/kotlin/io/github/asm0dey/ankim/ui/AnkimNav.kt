@@ -72,7 +72,7 @@ fun AnkimNav(
 
     NavHost(nav, HOME, enterTransition = { fadeIn(tween(FADE)) }, exitTransition = { fadeOut(tween(FADE)) }) {
         composable(HOME) { entry ->
-            val model = viewModel { HomeViewModel(app.db.dao(), app.settings, app.clock) }
+            val model = viewModel { HomeViewModel(app.runner, app.db.dao(), app.settings, app.clock) }
             // Each time that it is shown: a session, or the night, may have changed Kurt.
             LaunchedEffect(entry) { entry.repeatOnLifecycle(Lifecycle.State.STARTED) { model.load() } }
             val adding by app.importJob.state.collectAsStateWithLifecycle()
@@ -107,7 +107,7 @@ fun AnkimNav(
         }
         composable(SESSION) { entry ->
             val model = viewModel { SessionViewModel(app.runner, app.db.dao(), app.voice, app.mediaDir, createSavedStateHandle()) }
-            if (isFromReminder && model.ui == SessionUi.NothingToStudy) {
+            if (isFromReminder && model.ui is SessionUi.NothingToStudy) {
                 LaunchedEffect(Unit) { home() }
             } else {
                 SessionScreen(

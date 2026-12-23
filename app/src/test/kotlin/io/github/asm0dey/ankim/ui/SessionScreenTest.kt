@@ -722,6 +722,18 @@ class SessionScreenTest {
         hasLeft shouldBe true
     }
 
+    @Test
+    fun `when only the limit holds cards back it says that more come tomorrow`() {
+        data {
+            useUpNewCards()
+            words(deck("Next"), 3)
+        }
+        start()
+        await("Nothing to study right now")
+        compose.onNodeWithText("Today's new cards are done. More come tomorrow.").assertIsDisplayed()
+        isGone("Every card is resting. Kurt is off for a nap, too.")
+    }
+
     /** As the phone tells it when the keyboard comes up. */
     private fun showKeyboard(height: Int) =
         compose.runOnIdle {

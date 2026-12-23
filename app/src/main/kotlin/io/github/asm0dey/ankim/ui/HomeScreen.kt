@@ -45,6 +45,8 @@ import io.github.asm0dey.ankim.kurt.KurtToday
 import io.github.asm0dey.ankim.kurt.Mood
 import io.github.asm0dey.ankim.kurt.seenOn
 import io.github.asm0dey.ankim.kurt.studyDay
+import io.github.asm0dey.ankim.session.SessionRunner
+import io.github.asm0dey.ankim.session.Today
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.github.asm0dey.ankim.ui.theme.ClayButton
 import io.github.asm0dey.ankim.ui.theme.clay
@@ -58,9 +60,11 @@ data class Home(
     val hasDeck: Boolean,
     /** Of a session that was left in the middle today. */
     val left: Mode?,
+    val toStudy: Today,
 )
 
 class HomeViewModel(
+    private val runner: SessionRunner,
     private val dao: AnkimDao,
     private val settings: Settings,
     private val clock: Clock,
@@ -72,7 +76,7 @@ class HomeViewModel(
         val today = studyDay(clock.instant(), clock.zone)
         val kurt = dao.kurt()?.toKurt() ?: Kurt()
         val left = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() && dao.score(it.id).answered > 0 }
-        home = Home(kurt.seenOn(today), kurt, dao.hasDeck(), left?.mode)
+        home = Home(kurt.seenOn(today), kurt, dao.hasDeck(), left?.mode, runner.today())
     }
 
     /** What the user said on the welcome. */
@@ -117,8 +121,11 @@ fun HomeScreen(
             }
         }
         if (home.hasDeck) {
-            val main = home.left ?: Mode.PRACTICE
-            ClayButton(stringResource(mainLabel(home.left)), { onStudy(main) }, Modifier.fillMaxWidth(), primary = true)
+            val hasExercises = home.toStudy == Today.EXERCISES
+            val main = home.left?.takeIf { hasExercises } ?: Mode.PRACTICE
+            if (hasExercises) {
+                ClayButton(stringResource(mainLabel(home.left)), { onStudy(main) }, Modifier.fillMaxWidth(), primary = true)
+            }
             if (main == Mode.PRACTICE) {
                 ClayButton(stringResource(R.string.home_flip), { onStudy(Mode.FLIP) }, Modifier.fillMaxWidth())
             } else {
@@ -157,6 +164,9 @@ private fun Note(home: Home) {
     ) {
         Text(stringResource(R.string.kurt), color = scheme.onSurface, style = MaterialTheme.typography.titleMedium)
         Text(says(home), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        if (home.hasDeck && home.toStudy == Today.NEW_TOMORROW) {
+            Text(stringResource(R.string.new_tomorrow), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -192,6 +202,11 @@ private fun says(home: Home): String {
 
         home.today.studiedToday -> {
             stringResource(R.string.says_studied, length)
+        }
+
+        // The others ask for a session.
+        home.toStudy != Today.EXERCISES -> {
+            stringResource(R.string.nothing_to_study)
         }
 
         else -> {

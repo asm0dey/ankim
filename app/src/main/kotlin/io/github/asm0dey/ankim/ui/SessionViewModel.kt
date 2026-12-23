@@ -22,6 +22,7 @@ import io.github.asm0dey.ankim.session.Exercise
 import io.github.asm0dey.ankim.session.SessionEnd
 import io.github.asm0dey.ankim.session.SessionRunner
 import io.github.asm0dey.ankim.session.SessionState
+import io.github.asm0dey.ankim.session.Today
 import io.github.asm0dey.ankim.session.Verdict
 import io.github.asm0dey.ankim.session.Voice
 import io.github.asm0dey.ankim.session.checkTyped
@@ -40,7 +41,10 @@ const val MODE = "mode"
 sealed interface SessionUi {
     data object Loading : SessionUi
 
-    data object NothingToStudy : SessionUi
+    data class NothingToStudy(
+        /** Whether it is only the limit for today that holds cards back. */
+        val hasNewTomorrow: Boolean,
+    ) : SessionUi
 
     data class Over(
         val end: SessionEnd,
@@ -203,7 +207,7 @@ class SessionViewModel(
         val isBack = !isInFront
         isInFront = true
         // Since then, another day can have begun, or cards were added.
-        if (isBack && ui == SessionUi.NothingToStudy && !isMoving) move { arrive(runner.startOrResume(mode)) }
+        if (isBack && ui is SessionUi.NothingToStudy && !isMoving) move { arrive(runner.startOrResume(mode)) }
     }
 
     fun onHidden() {
@@ -270,7 +274,7 @@ class SessionViewModel(
 
     private suspend fun arrive(state: SessionState): SessionUi {
         if (state.canFinish) return SessionUi.Over(runner.finish())
-        val exercise = state.exercise ?: return SessionUi.NothingToStudy
+        val exercise = state.exercise ?: return SessionUi.NothingToStudy(runner.today() == Today.NEW_TOMORROW)
         val item = checkNotNull(state.item)
         val track = checkNotNull(state.track)
         val canSay = voice.canSay(item, track.language, isSentence = track.track.kind == TrackKind.GAP)

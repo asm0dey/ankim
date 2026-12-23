@@ -114,6 +114,13 @@ class StudyFixture : ExternalResource() {
         change: (Track) -> Track = { it },
     ): List<Item> = List(count) { word(deckId, "word$it", it, change = change) }
 
+    /** A deck that took all the new cards of today, and was switched off then. */
+    suspend fun useUpNewCards() {
+        val deck = deck("Used up")
+        words(deck, 9) { if (it.kind == TrackKind.UNDERSTAND) it.copy(startedAt = clock.millis()) else it }
+        dao.setEnabled(deck, false)
+    }
+
     suspend fun gapCard(
         deckId: Long,
         position: Int,

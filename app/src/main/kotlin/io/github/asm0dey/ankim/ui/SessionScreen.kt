@@ -88,7 +88,7 @@ fun SessionScreen(
     }
     when (val ui = model.ui) {
         SessionUi.Loading -> Loading()
-        SessionUi.NothingToStudy -> NothingToStudy(onLeave)
+        is SessionUi.NothingToStudy -> NothingToStudy(ui.hasNewTomorrow, onLeave)
         is SessionUi.Over -> LaunchedEffect(ui) { onOver(ui.end) }
         is SessionUi.Question -> QuestionScreen(model, ui, typed, onLeave)
     }
@@ -105,21 +105,27 @@ private fun Loading() {
 }
 
 @Composable
-private fun NothingToStudy(onLeave: () -> Unit) =
-    Column(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
-    ) {
-        val scheme = MaterialTheme.colorScheme
-        Text(
-            stringResource(R.string.nothing_to_study),
-            Modifier.semantics { heading() },
-            color = scheme.onBackground,
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Text(stringResource(R.string.nothing_to_study_more), color = scheme.onBackground, style = MaterialTheme.typography.bodyLarge)
-        ClayButton(stringResource(R.string.back_home), onLeave, Modifier.fillMaxWidth(), primary = true)
-    }
+private fun NothingToStudy(
+    hasNewTomorrow: Boolean,
+    onLeave: () -> Unit,
+) = Column(
+    Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(20.dp),
+    verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+) {
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        stringResource(R.string.nothing_to_study),
+        Modifier.semantics { heading() },
+        color = scheme.onBackground,
+        style = MaterialTheme.typography.headlineSmall,
+    )
+    Text(
+        stringResource(if (hasNewTomorrow) R.string.new_tomorrow else R.string.nothing_to_study_more),
+        color = scheme.onBackground,
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    ClayButton(stringResource(R.string.back_home), onLeave, Modifier.fillMaxWidth(), primary = true)
+}
 
 @Composable
 private fun QuestionScreen(

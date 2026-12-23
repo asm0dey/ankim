@@ -53,7 +53,7 @@ class ReminderReceiverTest {
     private val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val notifications = shadowOf(manager)
-    private val reminders by lazy { Reminders(app, study.dao, study.settings, study.clock) }
+    private val reminders by lazy { Reminders(app, study.runner(), study.dao, study.settings, study.clock) }
 
     private fun reminder(): Notification? = notifications.getNotification(REMINDER)
 
@@ -120,7 +120,7 @@ class ReminderReceiverTest {
             prepare()
             wakeAt("02T18:01")
             manager.cancelAll()
-            Reminders(app, study.dao, study.settings, study.clock).wake()
+            Reminders(app, study.runner(), study.dao, study.settings, study.clock).wake()
             reminder().shouldBeNull()
         }
 
@@ -260,7 +260,7 @@ class ReminderReceiverTest {
             }
         val settings = Settings(failing)
         runBlocking { prepare() }
-        Reminders(app, study.dao, settings, study.clock).start()
+        Reminders(app, study.runner(), study.dao, settings, study.clock).start()
         waitFor { alarm() == at("02T20:30") }
         fails.set(true)
         runBlocking { settings.setEveningTime(LocalTime.of(21, 0)) }
@@ -297,6 +297,18 @@ class ReminderReceiverTest {
             wakeAt("02T18:01")
             reminder().shouldBeNull()
             alarm() shouldBe at("02T20:30")
+        }
+
+    @Test
+    fun `there is no reminder of a practice that has nothing in it`() =
+        runBlocking<Unit> {
+            prepare()
+            study.useUpNewCards()
+            wakeAt("02T18:01")
+            reminder().shouldBeNull()
+            alarm() shouldBe at("02T20:30")
+            wakeAt("03T18:01")
+            reminder().shouldNotBeNull()
         }
 
     @Test
