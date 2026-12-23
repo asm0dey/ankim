@@ -42,3 +42,14 @@ run = "./gradlew spotlessApply"
 [tasks.build]
 description = "Assemble the debug APK"
 run = "./gradlew assembleDebug"
+
+[tasks.release]
+description = "Build and sign the APK to share: app/build/outputs/apk/release/ankim.apk. README.md says how to make the key"
+run = """
+set -eu
+tools="$ANDROID_HOME/$(echo "$ANDROID_SDK_PACKAGES" | grep -o 'build-tools/[^ ]*')"
+out=app/build/outputs/apk/release
+./gradlew assembleRelease
+"$tools/zipalign" -P 16 -f 4 "$out/app-release-unsigned.apk" "$out/ankim-aligned.apk"
+"$tools/apksigner" sign --ks ~/ankim.jks --ks-pass file:"$HOME/ankim.jks.password" --out "$out/ankim.apk" "$out/ankim-aligned.apk"
+"""

@@ -41,23 +41,22 @@ ANDROID_SERIAL=emulator-5554 mise run test-device  # on a device or an emulator;
 
 ## Installing on a phone
 
-`./gradlew assembleRelease` builds the small, fast version, but doesn't sign it, and Android installs only signed apps.
-Make a key once:
+The release build is the small, fast version. Android installs only signed apps, so make a key once:
 
 ```sh
-keytool -genkeypair -keystore ~/ankim.jks -alias ankim -keyalg RSA -keysize 4096 -validity 10000
+(umask 077 && openssl rand -hex 24 > ~/ankim.jks.password)
+keytool -genkeypair -keystore ~/ankim.jks -storepass:file ~/ankim.jks.password -dname CN=Ankim -alias ankim -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-Keep this file and its password out of the repository, and keep a copy of both. Android accepts an update only if it is
+Keep both files out of the repository, and keep a copy of them. Android accepts an update only if it is
 signed with the same key. Without the key you have to uninstall Ankim first, and that deletes all progress that isn't in
 a backup.
 
-Sign the build and install it. `zipalign` and `apksigner` are in the SDK's `build-tools`, `adb` is in `platform-tools`:
+Build it, sign it and install it. `adb` is in the SDK's `platform-tools`:
 
 ```sh
-zipalign -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk ankim-aligned.apk
-apksigner sign --ks ~/ankim.jks --out ankim.apk ankim-aligned.apk
-adb install -r ankim.apk
+mise run release
+adb install -r app/build/outputs/apk/release/ankim.apk
 ```
 
 `adb` needs USB debugging on the phone. You can also copy `ankim.apk` to the phone and open it there.
