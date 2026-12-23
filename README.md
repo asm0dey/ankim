@@ -20,7 +20,12 @@ mise run build
 ```
 
 Without mise, take the versions from `.sdkmanrc`, `mise.toml` and `gradle/libs.versions.toml`, and name the SDK's
-directory as `sdk.dir` in `local.properties`. Then `./gradlew assembleDebug` does the same.
+directory as `sdk.dir` in `local.properties`. Then this does the same:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+./gradlew assembleDebug
+```
 
 The debug build is `app/build/outputs/apk/debug/app-debug.apk`. It installs beside the release build, with its own data.
 
@@ -63,7 +68,7 @@ Choose a file in the app, or open or share it from another app:
 
 - Anki decks, `.apkg` or `.colpkg`, with their sounds and pictures. Anki exports them, and ankiweb.net has shared ones.
   If the export has your reviews ("Include scheduling information" in Anki), Ankim goes on from there.
-- Text files with cards:
+- Text files with cards. From another app, Ankim only takes them as `.md` files. Choose all others in the app.
 
   ```
   Q: The capital of Italy
@@ -74,8 +79,10 @@ Choose a file in the app, or open or share it from another app:
 
   Each pair of brackets becomes a gap to fill. An entry ends at the next one, or at a line with `---`.
 
-Ankim asks which decks you want, which language each one teaches and what is on the cards, and suggests answers. Adding a
-newer version of the same file updates its cards and keeps your progress.
+Ankim asks which decks you want, which language each one teaches and what is on the cards, and suggests answers.
+
+Adding a newer version of the same Anki deck updates its cards and keeps your progress. In a text file, only entries that
+you didn't change keep it. A changed entry comes in as a new card without progress, and the old card stays, too.
 
 ## Backup
 
