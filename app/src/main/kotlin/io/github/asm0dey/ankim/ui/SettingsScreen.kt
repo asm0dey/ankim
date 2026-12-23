@@ -48,7 +48,9 @@ import io.github.asm0dey.ankim.backup.Backup
 import io.github.asm0dey.ankim.backup.BadBackup
 import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Deck
+import io.github.asm0dey.ankim.data.NotSaved
 import io.github.asm0dey.ankim.data.Settings
+import io.github.asm0dey.ankim.data.saving
 import io.github.asm0dey.ankim.importer.NotEnoughSpace
 import io.github.asm0dey.ankim.importer.removeDeck
 import io.github.asm0dey.ankim.reminder.areBlocked
@@ -107,8 +109,11 @@ class SettingsViewModel(
 
     fun setUsualTime(time: LocalTime?) = save { setUsualTime(time, clock.millis()) }
 
+    /** Until the user has seen it. */
+    var notSaved by mutableStateOf<NotSaved?>(null)
+
     fun save(change: suspend Settings.() -> Unit) {
-        viewModelScope.launch { settings.change() }
+        viewModelScope.launch { saving({ notSaved = it }) { settings.change() } }
     }
 
     fun setEnabled(
@@ -116,15 +121,19 @@ class SettingsViewModel(
         enabled: Boolean,
     ) {
         viewModelScope.launch {
-            db.dao().setEnabled(deck.id, enabled)
-            load()
+            saving({ notSaved = it }) {
+                db.dao().setEnabled(deck.id, enabled)
+                load()
+            }
         }
     }
 
     fun remove(deck: Deck) =
         work(R.string.settings_removing) {
-            removeDeck(db, mediaDir, deck.id)
-            load()
+            saving({ notSaved = it }) {
+                removeDeck(db, mediaDir, deck.id)
+                load()
+            }
         }
 
     fun saveBackup(target: Uri) =
@@ -365,6 +374,7 @@ fun SettingsScreen(
         BusyDialog(stringResource(busy), onCancel = model::cancel.takeIf { busy != R.string.settings_removing })
     }
     News(model, onRestart)
+    model.notSaved?.let { NotSavedDialog(it) { model.notSaved = null } }
 }
 
 @Composable

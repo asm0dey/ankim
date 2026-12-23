@@ -1,6 +1,7 @@
 package io.github.asm0dey.ankim.session
 
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -10,10 +11,12 @@ import io.github.asm0dey.ankim.data.Extra
 import io.github.asm0dey.ankim.data.Gap
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.ItemKind
+import io.github.asm0dey.ankim.data.Review
 import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
 import io.github.asm0dey.ankim.fsrs.Fsrs
+import io.github.asm0dey.ankim.fsrs.Rating
 import kotlinx.coroutines.flow.first
 import org.junit.rules.ExternalResource
 import org.junit.rules.TemporaryFolder
@@ -67,6 +70,28 @@ class StudyFixture : ExternalResource() {
             item.audio != null ||
                 canSpeak(language)
         }
+
+    /** Nothing can be saved in the settings any more: something is in the way of the new file. */
+    fun blockSettings() = File(temp.root, "test.preferences_pb.tmp/in the way").mkdirs()
+
+    /** Makes the phone full, with the last answers that fit. Returns what frees it again. */
+    suspend fun fillPhone(track: Track): () -> Unit {
+        val database = db.openHelper.writableDatabase
+        database.setMaximumSize(database.pageSize)
+        val session = dao.lastSession()!!.id
+        try {
+            while (true) dao.recordAnswer(Review(0, track.id, clock.millis(), Rating.GOOD, 100_000, session), track)
+        } catch (_: SQLiteFullException) {
+            return { database.setMaximumSize(1L shl 30) }
+        }
+    }
+
+    /** SQLite refuses this [change] from now on, such as "INSERT ON Review". Returns what allows it again. */
+    fun refuse(change: String): () -> Unit {
+        val database = db.openHelper.writableDatabase
+        database.execSQL("CREATE TEMP TRIGGER refused BEFORE $change BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        return { database.execSQL("DROP TRIGGER refused") }
+    }
 
     suspend fun deck(
         name: String,

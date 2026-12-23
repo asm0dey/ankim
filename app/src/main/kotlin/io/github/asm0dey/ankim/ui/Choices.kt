@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.asm0dey.ankim.R
+import io.github.asm0dey.ankim.data.NotSaved
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.github.asm0dey.ankim.ui.theme.ClayButton
 import io.github.asm0dey.ankim.ui.theme.clay
@@ -267,3 +268,13 @@ internal fun NewsDialog(
     action()
     ClayButton(stringResource(R.string.close), onClose, Modifier.fillMaxWidth(), primary = true)
 }
+
+@Composable
+internal fun NotSavedDialog(
+    what: NotSaved,
+    onClose: () -> Unit,
+) = NewsDialog(
+    stringResource(if (what.isFull) R.string.import_no_space else R.string.import_failed),
+    stringResource(if (what.isFull) R.string.no_space_detail else R.string.not_saved),
+    onClose,
+)

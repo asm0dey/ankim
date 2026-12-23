@@ -40,7 +40,9 @@ import androidx.lifecycle.viewModelScope
 import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.AnkimDao
 import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.data.NotSaved
 import io.github.asm0dey.ankim.data.Settings
+import io.github.asm0dey.ankim.data.saving
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.KurtToday
@@ -102,9 +104,12 @@ class HomeViewModel(
             day = today
         }
 
+    /** Until the user has seen it. */
+    var notSaved by mutableStateOf<NotSaved?>(null)
+
     /** What the user said on the welcome. */
     fun save(change: suspend Settings.() -> Unit) {
-        viewModelScope.launch { settings.change() }
+        viewModelScope.launch { saving({ notSaved = it }) { settings.change() } }
     }
 }
 

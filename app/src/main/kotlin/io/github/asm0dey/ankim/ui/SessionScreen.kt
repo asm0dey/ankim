@@ -89,6 +89,7 @@ fun SessionScreen(
     when (val ui = model.ui) {
         SessionUi.Loading -> Loading()
         is SessionUi.NothingToStudy -> NothingToStudy(ui.hasNewTomorrow, onLeave)
+        is SessionUi.NotSaved -> NotSaved(ui.isFull, model::tryAgain, onLeave)
         is SessionUi.Over -> LaunchedEffect(ui) { onOver(ui.end) }
         is SessionUi.Question -> QuestionScreen(model, ui, typed, onLeave)
     }
@@ -108,23 +109,49 @@ private fun Loading() {
 private fun NothingToStudy(
     hasNewTomorrow: Boolean,
     onLeave: () -> Unit,
+) = Message(
+    stringResource(R.string.nothing_to_study),
+    stringResource(if (hasNewTomorrow) R.string.new_tomorrow else R.string.nothing_to_study_more),
+) {
+    ClayButton(stringResource(R.string.back_home), onLeave, Modifier.fillMaxWidth(), primary = true)
+}
+
+@Composable
+private fun NotSaved(
+    isFull: Boolean,
+    onTryAgain: () -> Unit,
+    onLeave: () -> Unit,
+) = Message(
+    stringResource(if (isFull) R.string.import_no_space else R.string.import_failed),
+    stringResource(if (isFull) R.string.session_no_space else R.string.session_not_saved),
+) {
+    ClayButton(stringResource(R.string.try_again), onTryAgain, Modifier.fillMaxWidth(), primary = true)
+    ClayButton(stringResource(R.string.back_home), onLeave, Modifier.fillMaxWidth())
+}
+
+/** Instead of a question. */
+@Composable
+private fun Message(
+    title: String,
+    text: String,
+    buttons: @Composable () -> Unit,
 ) = Column(
     Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(20.dp),
     verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
 ) {
     val scheme = MaterialTheme.colorScheme
     Text(
-        stringResource(R.string.nothing_to_study),
+        title,
         Modifier.semantics { heading() },
         color = scheme.onBackground,
         style = MaterialTheme.typography.headlineSmall,
     )
     Text(
-        stringResource(if (hasNewTomorrow) R.string.new_tomorrow else R.string.nothing_to_study_more),
+        text,
         color = scheme.onBackground,
         style = MaterialTheme.typography.bodyLarge,
     )
-    ClayButton(stringResource(R.string.back_home), onLeave, Modifier.fillMaxWidth(), primary = true)
+    buttons()
 }
 
 @Composable

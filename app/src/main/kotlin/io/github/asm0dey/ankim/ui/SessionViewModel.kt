@@ -17,6 +17,7 @@ import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.StudyTrack
 import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.data.saving
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.session.Exercise
 import io.github.asm0dey.ankim.session.SessionEnd
@@ -79,6 +80,11 @@ sealed interface SessionUi {
 
         val saysFirst get() = exercise is Exercise.Pick && exercise.sayFirst
     }
+
+    /** The last step may be lost. */
+    data class NotSaved(
+        val isFull: Boolean,
+    ) : SessionUi
 }
 
 /**
@@ -170,6 +176,7 @@ class SessionViewModel(
                 next =
                     prepare {
                         val planned = then.await()
+                        if (planned is SessionUi.NotSaved) return@prepare planned
                         dao.removeTrack(track)
                         // Otherwise the removed exercise could be the next one.
                         planned as? SessionUi.Over ?: arrive(runner.startOrResume(mode))
@@ -183,6 +190,11 @@ class SessionViewModel(
         }
 
     fun goOn(question: SessionUi.Question) = act(question) { next?.let { move { it.await() } } }
+
+    /** What was saved is in the database, so the session goes on where that ends. */
+    fun tryAgain() {
+        if (ui is SessionUi.NotSaved && !isMoving) move { arrive(runner.startOrResume(mode)) }
+    }
 
     fun switchMode(question: SessionUi.Question) =
         act(question) {
@@ -245,9 +257,17 @@ class SessionViewModel(
     private fun stopWatch(): Long = lookedMs + if (isInFront) SystemClock.elapsedRealtime() - lookingSince else 0
 
     /** Goes to the end also when the screen is left, so that no answer is lost. */
-    private suspend fun <T> finishing(step: suspend () -> T): T = withContext(NonCancellable + Dispatchers.Default) { step() }
+    private suspend fun finishing(step: suspend () -> SessionUi): SessionUi =
+        withContext(NonCancellable + Dispatchers.Default) { saving({ SessionUi.NotSaved(it.isFull) }, step) }
 
-    private fun prepare(step: suspend () -> SessionUi) = viewModelScope.async { finishing(step) }
+    private fun prepare(step: suspend () -> SessionUi): Deferred<SessionUi> {
+        val prepared = viewModelScope.async { finishing(step) }
+        viewModelScope.launch {
+            // At once: until then, the answer looks as if it was saved.
+            if (prepared.await() is SessionUi.NotSaved && next === prepared && !isMoving) move { prepared.await() }
+        }
+        return prepared
+    }
 
     /** Until the next question is there, the old one stays and takes no more taps. */
     private fun move(

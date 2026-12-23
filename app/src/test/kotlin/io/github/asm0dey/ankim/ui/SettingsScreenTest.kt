@@ -27,6 +27,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -205,6 +206,38 @@ class SettingsScreenTest {
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("6:00 PM"))
         choose("6:00 PM")
         until { compose.onAllNodes(hasText("You usually start", substring = true)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun `a setting that can't be saved stays as it was, and the user hears of it`() {
+        show()
+        study.blockSettings()
+        tap("Minutes a day")
+        choose("20 minutes")
+        await("That didn't work")
+        choose("Close")
+        await(hasText("Minutes a day") and hasText("15 minutes"))
+        study.settings.dailyMinutes.now() shouldBe 15
+    }
+
+    @Test
+    fun `a deck that can't be changed stays as it was, and the user hears of it`() {
+        runBlocking { study.deck("Course") }
+        show()
+        val allow = study.refuse("UPDATE ON Deck")
+        tap("Course")
+        await("That didn't work")
+        choose("Close")
+        await(isOn() and hasText("Course"))
+        allow()
+
+        study.refuse("DELETE ON Deck")
+        tap("Remove")
+        choose("Remove")
+        await("That didn't work")
+        choose("Close")
+        await(isOn() and hasText("Course"))
+        runBlocking { study.dao.decks().size } shouldBe 1
     }
 
     @Test

@@ -101,6 +101,7 @@ fun AnkimNav(
             val welcomeSeen by app.settings.welcomeSeen.collectAsStateWithLifecycle(null)
             val remindersOn by app.settings.remindersOn.collectAsStateWithLifecycle(false)
             val hintClosed by app.settings.blockedHintClosed.collectAsStateWithLifecycle(true)
+            model.notSaved?.let { NotSavedDialog(it) { model.notSaved = null } }
             val home = model.home ?: return@composable
             when {
                 home.hasDeck || welcomeSeen == true -> {

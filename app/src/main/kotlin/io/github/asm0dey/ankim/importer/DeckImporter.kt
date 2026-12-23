@@ -1,8 +1,6 @@
 package io.github.asm0dey.ankim.importer
 
-import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
-import androidx.room.withTransaction
 import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Deck
 import io.github.asm0dey.ankim.data.DeckType
@@ -12,6 +10,7 @@ import io.github.asm0dey.ankim.data.MergedNote
 import io.github.asm0dey.ankim.data.NoteMapping
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.data.write
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -255,19 +254,10 @@ private class ImportRun(
     }
 
     private suspend fun writeOrNothing() {
-        var full: SQLiteFullException? = null
         try {
-            db.withTransaction {
-                try {
-                    write()
-                } catch (e: SQLiteFullException) {
-                    full = e
-                    throw e
-                }
-            }
-        } catch (e: SQLiteException) {
-            // SQLite has already rolled back then, so rolling back fails and hides the reason.
-            throw NotEnoughSpace(full ?: e as? SQLiteFullException ?: throw e)
+            db.write { write() }
+        } catch (e: SQLiteFullException) {
+            throw NotEnoughSpace(e)
         }
     }
 

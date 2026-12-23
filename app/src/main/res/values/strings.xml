@@ -202,6 +202,12 @@
     <string name="import_unchanged">Nothing was changed.</string>
     <string name="import_no_space">Not enough space</string>
     <string name="import_no_space_detail">There is nothing wrong with the file, but your phone is full. Free some space and try again.</string>
+    <!-- When something else can't be saved -->
+    <string name="no_space_detail">Your phone is full, so this wasn\'t saved. Free some space and try again.</string>
+    <string name="not_saved">This couldn\'t be saved. Try again. If that doesn\'t help, close Ankim and open it again.</string>
+    <string name="session_no_space">Your phone is full. Your last step may not be saved, but everything before it is. Free some space and try again.</string>
+    <string name="session_not_saved">Your last step may not be saved, but everything before it is.</string>
+    <string name="try_again">Try again</string>
     <string name="home_add_another">Add a deck</string>
     <string name="home_adding">Adding cards…</string>
     <string name="home_added">Cards added</string>

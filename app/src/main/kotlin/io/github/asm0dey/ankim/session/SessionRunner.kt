@@ -1,6 +1,5 @@
 package io.github.asm0dey.ankim.session
 
-import androidx.room.withTransaction
 import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.KurtRow
@@ -12,6 +11,7 @@ import io.github.asm0dey.ankim.data.Started
 import io.github.asm0dey.ankim.data.StudyTrack
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.data.write
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.fsrs.Scheduled
@@ -108,7 +108,7 @@ class SessionRunner(
         mutex.withLock {
             words.clear()
             val current =
-                db.withTransaction {
+                db.write {
                     val now = clock.instant()
                     val today = studyDay(now, clock.zone)
                     val last = leftOn(today)
@@ -143,7 +143,7 @@ class SessionRunner(
 
     suspend fun switchMode(mode: Mode): SessionState =
         mutex.withLock {
-            show(db.withTransaction { save(load(openSession().copy(mode = mode))) })
+            show(db.write { save(load(openSession().copy(mode = mode))) })
         }
 
     suspend fun answer(
@@ -189,7 +189,7 @@ class SessionRunner(
         val question = checkNotNull(shown) { "No session was started" }
         return mutex.withLock {
             val next =
-                db.withTransaction {
+                db.write {
                     val current = load(checkNotNull(dao.session(question.sessionId)))
                     val track = current.track
                     if (track == null || current.session.finishedAt != null || current.question != question) {
@@ -205,7 +205,7 @@ class SessionRunner(
     /** Only with [SessionState.canFinish]. Finishing it again changes nothing. */
     suspend fun finish(): SessionEnd =
         mutex.withLock {
-            db.withTransaction {
+            db.write {
                 val session = checkNotNull(dao.lastSession()) { "There is no session" }
                 val plan = load(session).plan
                 check(plan.isStudied) { "Nothing was studied" }

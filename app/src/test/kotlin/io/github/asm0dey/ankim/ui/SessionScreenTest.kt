@@ -141,6 +141,69 @@ class SessionScreenTest {
     @After
     fun reset() = ShadowTextToSpeech.reset()
 
+    /** What the user sees when [answer] can't be saved, and that it comes back when it can. */
+    private fun answerIsLost(
+        title: String,
+        fail: suspend StudyFixture.(Item) -> () -> Unit,
+    ) {
+        val items = data { listOf(gapCard(deck("A"), 0), gapCard(deck("B"), 1)) }
+        start()
+        type("la")
+        val repair = data { fail(items[0]) }
+        val before = data { reviews(items[0]).size + reviews(items[1]).size }
+        val kurt = data { dao.kurt() }
+        tap("Check")
+        // Without another tap: nobody should believe that it was saved.
+        await(title)
+        isGone("Right!")
+        compose.onNodeWithText("Your last step may not be saved", substring = true).assertIsDisplayed()
+        data { reviews(items[0]).size + reviews(items[1]).size } shouldBe before
+        data { dao.kurt() } shouldBe kurt
+
+        repair()
+        tap("Try again")
+        type("la")
+        tap("Check")
+        await("Right!")
+        until { data { reviews(items[0]).size + reviews(items[1]).size } == before + 1 }
+    }
+
+    @Test
+    fun `an answer that doesn't fit on a full phone never looks saved`() =
+        answerIsLost("Not enough space") { fillPhone(track(it, TrackKind.GAP)) }
+
+    @Test
+    fun `an answer that can't be saved for another reason doesn't blame the space`() =
+        answerIsLost("That didn't work") { refuse("INSERT ON Review") }
+
+    @Test
+    fun `a session that can't even start says so, and Kurt is one tap away`() {
+        data { gapCard(deck("A"), 0) }
+        study.refuse("INSERT ON Session")
+        start()
+        await("That didn't work")
+        tap("Back to Kurt")
+        hasLeft shouldBe true
+    }
+
+    @Test
+    fun `an exercise that couldn't be removed doesn't look removed`() {
+        data { repeat(2) { gapCard(deck("A$it"), it) } }
+        start()
+        type("la")
+        tap("Check")
+        await("Right!")
+        val repair = study.refuse("UPDATE OF removed ON Track")
+        val question = model!!.ui as SessionUi.Question
+        look()
+        compose.runOnIdle { model!!.remove(question) } shouldBe true
+        await("That didn't work")
+        repair()
+        tap("Try again")
+        until { model!!.ui is SessionUi.Question }
+        data { dao.tracks(question.item.id).none { it.removed } } shouldBe true
+    }
+
     private fun phoneVoice() = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
 
     private val spoken get() = phoneVoice().spokenTextList

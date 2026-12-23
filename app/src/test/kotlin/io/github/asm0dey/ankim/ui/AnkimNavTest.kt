@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
@@ -15,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.AnkimApp
 import io.github.asm0dey.ankim.Finished
 import io.github.asm0dey.ankim.MainActivity
+import io.github.asm0dey.ankim.backup.SETTINGS
 import io.github.asm0dey.ankim.data.Deck
 import io.github.asm0dey.ankim.data.Gap
 import io.github.asm0dey.ankim.data.Item
@@ -28,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
 import java.time.Duration
 
 /** The whole app, with its own database. */
@@ -135,6 +138,21 @@ class AnkimNavTest {
         await("Choose a file")
         tap("Back")
         await("Add your first deck")
+    }
+
+    @Test
+    fun `a welcome that can't be saved says so instead of ending the app`() {
+        await("When do you usually study?")
+        val context = ApplicationProvider.getApplicationContext<AnkimApp>()
+        File("${context.preferencesDataStoreFile(SETTINGS)}.tmp/in the way").mkdirs()
+        tap("I don't know yet")
+        tap("No, thanks")
+        await("That didn't work")
+        tap("Close")
+        tap("Later")
+        await("That didn't work")
+        tap("Close")
+        await("Later")
     }
 
     @Test
