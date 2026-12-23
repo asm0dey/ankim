@@ -714,6 +714,21 @@ class SessionScreenTest {
         hasLeft shouldBe true
     }
 
+    /** What the keyboard of a phone on its side leaves. */
+    @Test
+    @Config(qualifiers = "w890dp-h125dp")
+    fun `there is room to type when the phone is on its side`() {
+        data { fight() }
+        start()
+        type("den")
+        compose.waitForIdle()
+        val field = compose.onNode(hasSetTextAction())
+        field.fetchSemanticsNode().run { boundsInRoot.height shouldBe size.height.toFloat() }
+        compose.onNodeWithText("Check").performScrollTo()
+        tap("Check")
+        await("Right!")
+    }
+
     @Test
     fun `with nothing to study it looks again when the user comes back`() {
         start()

@@ -155,13 +155,27 @@ private fun QuestionScreen(
             .imePadding(),
     ) {
         val highestPanel = maxHeight * 0.7f
-        Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
-            TopBar(
-                question,
-                model.mode,
-                onClose = { if (model.isOver) model.goOn(question) else onLeave() },
-                onSwitch = { if (model.switchMode(question)) typed.clearText() },
+        val isTyping = question.exercise is Exercise.Type && !question.isAnswered
+        // A phone on its side: above the keyboard there is only room for the question.
+        val isLow = isTyping && maxHeight < LOW
+
+        @Composable
+        fun CheckButton(modifier: Modifier) =
+            ClayButton(
+                stringResource(if (typed.text.isBlank()) R.string.dont_know else R.string.check),
+                { check(isEnter = false) },
+                modifier,
+                primary = typed.text.isNotBlank(),
             )
+        Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
+            if (!isLow) {
+                TopBar(
+                    question,
+                    model.mode,
+                    onClose = { if (model.isOver) model.goOn(question) else onLeave() },
+                    onSwitch = { if (model.switchMode(question)) typed.clearText() },
+                )
+            }
             Notice(question)
             key(question.number) {
                 Middle(
@@ -177,6 +191,7 @@ private fun QuestionScreen(
                     onListen = { model.say(question) },
                     onCantListen = { model.cantListen(question) },
                     onRule = { rule = question.item.note },
+                    below = { if (isLow) CheckButton(Modifier.fillMaxWidth()) },
                 )
                 when {
                     question.isAnswered -> {
@@ -189,13 +204,8 @@ private fun QuestionScreen(
                         )
                     }
 
-                    question.exercise is Exercise.Type -> {
-                        ClayButton(
-                            stringResource(if (typed.text.isBlank()) R.string.dont_know else R.string.check),
-                            { check(isEnter = false) },
-                            Modifier.bottom(),
-                            primary = typed.text.isNotBlank(),
-                        )
+                    isTyping -> {
+                        if (!isLow) CheckButton(Modifier.bottom())
                     }
 
                     question.isFlipped -> {
@@ -207,6 +217,8 @@ private fun QuestionScreen(
     }
     rule?.let { RuleSheet(it, onClose = { rule = null }) }
 }
+
+private val LOW = 280.dp
 
 /** For buttons that are always at the bottom, above the keyboard. */
 private fun Modifier.bottom() = navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp).fillMaxWidth()
@@ -277,6 +289,7 @@ private fun Middle(
     onListen: () -> Unit,
     onCantListen: () -> Unit,
     onRule: () -> Unit,
+    below: @Composable () -> Unit,
 ) {
     val exercise = question.exercise
     val isHidden = question.saysFirst && !isQuiet && !question.isAnswered
@@ -333,6 +346,7 @@ private fun Middle(
         }
         if (question.item.note != null && !question.isAnswered) QuietButton(stringResource(R.string.show_rule), onRule)
         if (exercise is Exercise.Pick && !question.isAnswered) Options(question, exercise.options, onPick)
+        below()
     }
 }
 
