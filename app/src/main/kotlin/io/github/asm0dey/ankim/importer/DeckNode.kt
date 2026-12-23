@@ -3,6 +3,9 @@ package io.github.asm0dey.ankim.importer
 /** Deeper levels stay in the name of the last one, because a crafted name can have a million. */
 private const val MAX_LEVELS = 10
 
+/** More decks than this are too many to switch on and off one by one. They can be the letters of the alphabet. */
+private const val MAX_APART = 10
+
 /** A name is a row in the database, and has to be readable again. */
 private const val MAX_NAME = 200
 
@@ -54,6 +57,19 @@ fun deckTree(decks: List<AnkiDeck>): List<DeckNode> {
     }
     for (node in nodes.values) node.children.removeAll { it.noteCount == 0 }
     return nodes.values.filter { it.parent == null && it.noteCount > 0 }
+}
+
+/**
+ * What to tick at first: everything. If a single deck only holds a few others together, those stay apart, unless it is
+ * [here] in the app as one deck already.
+ */
+fun List<DeckNode>.suggested(here: Set<String>): Set<DeckNode> {
+    val all = flatMapTo(HashSet()) { it.branch() }
+    var top = singleOrNull() ?: return all
+    while (top.ownNoteCount == 0 && top.children.size == 1) top = top.children.single()
+    val isApart =
+        top.ownNoteCount == 0 && top.children.size in 2..MAX_APART && generateSequence(top) { it.parent }.none { it.name in here }
+    return if (isApart) top.children.flatMapTo(HashSet()) { it.branch() } else all
 }
 
 /** The ticked decks that become decks of their own: those whose parent isn't ticked. */

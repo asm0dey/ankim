@@ -199,7 +199,7 @@ fun NoteMapping.withSides(
 fun TypeQuestion.isTurned(language: String?): Boolean =
     guess.isWords && language != null && isSameLanguage(meaningLanguage, language) && !isSameLanguage(wordLanguage, language)
 
-private fun isSameLanguage(
+internal fun isSameLanguage(
     one: String?,
     other: String,
 ) = one != null && Locale.forLanguageTag(one).language == Locale.forLanguageTag(other).language

@@ -21,9 +21,11 @@ import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.NotEnoughSpace
 import io.github.asm0dey.ankim.importer.TypeQuestion
 import io.github.asm0dey.ankim.importer.deckTree
+import io.github.asm0dey.ankim.importer.isSameLanguage
 import io.github.asm0dey.ankim.importer.isTurned
 import io.github.asm0dey.ankim.importer.leads
 import io.github.asm0dey.ankim.importer.parseMarkdownCards
+import io.github.asm0dey.ankim.importer.suggested
 import io.github.asm0dey.ankim.importer.survey
 import io.github.asm0dey.ankim.importer.withSides
 import io.github.asm0dey.ankim.importer.withTicked
@@ -37,6 +39,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.Locale
 
 /** Before the import itself, which [ImportJob.state] tells about. */
 sealed interface ImportStep {
@@ -52,6 +55,7 @@ sealed interface ImportStep {
 
     data object Languages : ImportStep
 
+    /** The [number] counts the [ImportViewModel.asked]. */
     data class Cards(
         val number: Int,
     ) : ImportStep
@@ -82,6 +86,14 @@ data class CardsAnswer(
             .size > 1
 
     fun swapped() = if (meaning == null) this else copy(word = meaning, meaning = word)
+
+    /** Whether the word is on the side of the [language] that the deck teaches, as far as the phone can tell. */
+    fun isSure(language: String?): Boolean {
+        if (!isWords || question.saved != null) return true
+        val sides = listOf(question.wordLanguage, question.meaningLanguage)
+        val (own, other) = if (word == question.guess.wordField) sides else sides.asReversed()
+        return language != null && isSameLanguage(own, language) && !isSameLanguage(other, language)
+    }
 
     /** The other side gets what this one had, if the same field is picked. */
     fun withWord(field: String) = if (field == meaning) swapped() else copy(word = field)
@@ -127,6 +139,13 @@ class ImportViewModel(
     var answers by mutableStateOf<List<CardsAnswer>>(emptyList())
         private set
 
+    /** Which of the [answers] the user is asked about. */
+    var asked by mutableStateOf<List<Int>>(emptyList())
+        private set
+
+    /** Whether the user wants to see all that was guessed, not only what is uncertain. */
+    private var isChecking by mutableStateOf(false)
+
     /** The [answers] before the user changed any. */
     private var proposed: List<CardsAnswer> = emptyList()
     private var opened: DeckFile? = null
@@ -155,8 +174,9 @@ class ImportViewModel(
                 is DeckFile.Anki -> {
                     tree = withContext(Dispatchers.Default) { deckTree(file.pkg.decks) }
                     if (tree.isEmpty()) throw BadDeckFile("There are no cards in this deck file.")
-                    ticked = tree.flatMapTo(HashSet()) { it.branch() }
-                    open = emptySet()
+                    ticked = tree.suggested(dao.decks().mapTo(HashSet()) { it.name })
+                    // So that everything that becomes a deck can be seen.
+                    open = tree.flatMapTo(HashSet()) { it.branch() } - ticked
                     step = ImportStep.Decks
                 }
 
@@ -190,11 +210,13 @@ class ImportViewModel(
         open = if (node in open) open - node else open + node
     }
 
-    fun decksChosen() {
+    /** Goes on to the import, and only asks what the app can't tell. If the user wants to [check], it asks everything. */
+    fun decksChosen(check: Boolean) {
         val pkg = (opened as? DeckFile.Anki)?.pkg ?: return
         val decks = tree.leads(ticked).map { it.name to it.withTicked(ticked) }
         if (decks.isEmpty() || step != ImportStep.Decks) return
         step = ImportStep.Looking
+        isChecking = check
         work {
             val survey = survey(pkg, decks, dao, detect) { progress = it }
             ensureActive()
@@ -203,7 +225,15 @@ class ImportViewModel(
             languages = survey.languages
             answers = survey.questions.map { it.firstAnswer() }
             proposed = answers
+            val here = dao.decks().mapTo(HashSet()) { it.name }
+            // Who finds their own language in a deck may be learning the one on its other side.
+            val isSure =
+                names.indices.all {
+                    val language = languages[it]
+                    names[it] in here || (language != null && !isSameLanguage(language, Locale.getDefault().toLanguageTag()))
+                }
             step = ImportStep.Languages
+            if (isSure && !check) languagesChosen()
         }
     }
 
@@ -218,17 +248,27 @@ class ImportViewModel(
         languages = languages.map { language }
     }
 
+    private fun TypeQuestion.language() = decks.mapTo(HashSet()) { languages[it] }.singleOrNull()
+
+    /** The guesses for the [languages] as they are now. */
+    private fun propose() =
+        answers.map { (question) ->
+            question.firstAnswer().let { if (question.saved == null && question.isTurned(question.language())) it.swapped() else it }
+        }
+
+    private fun List<CardsAnswer>.toAsk() = indices.filter { isChecking || !this[it].isSure(this[it].question.language()) }
+
+    /** Whether nothing is asked after the languages. */
+    val isLastPage get() = propose().toAsk().isEmpty()
+
     fun languagesChosen() {
         if (step != ImportStep.Languages) return
         val old = proposed
-        proposed =
-            answers.map { (question) ->
-                val language = question.decks.mapTo(HashSet()) { languages[it] }.singleOrNull()
-                question.firstAnswer().let { if (question.saved == null && question.isTurned(language)) it.swapped() else it }
-            }
+        proposed = propose()
+        asked = proposed.toAsk()
         // The user may come here a second time. What they have changed stays.
         answers = answers.mapIndexed { at, answer -> if (answer == old[at]) proposed[at] else answer }
-        if (answers.isEmpty()) add() else step = ImportStep.Cards(0)
+        if (asked.isEmpty()) add() else step = ImportStep.Cards(0)
     }
 
     fun change(answer: CardsAnswer) {
@@ -237,7 +277,7 @@ class ImportViewModel(
 
     fun cardsChosen(number: Int) {
         if (step != ImportStep.Cards(number)) return
-        if (number + 1 < answers.size) step = ImportStep.Cards(number + 1) else add()
+        if (number + 1 < asked.size) step = ImportStep.Cards(number + 1) else add()
     }
 
     private fun add() {

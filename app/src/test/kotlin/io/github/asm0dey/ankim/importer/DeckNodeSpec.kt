@@ -45,6 +45,26 @@ class DeckNodeSpec :
             tree.leads(ticked) shouldContainExactly listOf(course, verbs)
             course.withTicked(ticked) shouldBe setOf(1L, 2L)
         }
+        test("a few decks that only a name holds together stay apart") {
+            course.let(::listOf).suggested(emptySet()) shouldBe setOf(two, verbs, ten)
+            tree.suggested(emptySet()) shouldBe tree.flatMap { it.branch() }.toSet()
+        }
+        test("decks below several names stay apart, too") {
+            val levels = deckTree(listOf(AnkiDeck(1, "All::Course::A1", 1), AnkiDeck(2, "All::Course::A2", 1)))
+            levels.leads(levels.suggested(emptySet())).map { it.label } shouldContainExactly listOf("A1", "A2")
+        }
+        test("decks stay together if there are many, or notes between them, or if they are one deck in the app") {
+            fun leads(
+                decks: List<AnkiDeck>,
+                here: Set<String> = emptySet(),
+            ) = deckTree(decks).let { it.leads(it.suggested(here)) }.map { it.name }
+            val letters = ('A'..'Z').mapIndexed { at, letter -> AnkiDeck(at + 1L, "Words::$letter", 1) }
+            leads(letters) shouldContainExactly listOf("Words")
+            leads(letters.take(2)) shouldContainExactly listOf("Words::A", "Words::B")
+            leads(letters.take(2) + AnkiDeck(30, "Words", 1)) shouldContainExactly listOf("Words")
+            leads(letters.take(2), setOf("Words")) shouldContainExactly listOf("Words")
+            leads(listOf(AnkiDeck(1, "Words::A", 1))) shouldContainExactly listOf("Words")
+        }
         test("a name with a million levels does no harm") {
             val deep = deckTree(listOf(AnkiDeck(1, "a::".repeat(1_000_000), 1))).single()
             deep.branch() shouldHaveSize 10

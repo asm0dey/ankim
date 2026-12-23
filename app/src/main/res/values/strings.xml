@@ -144,6 +144,7 @@
     <string name="import_looking">Looking at the cards…</string>
     <string name="import_which">Which decks do you want?</string>
     <string name="import_tick_hint">Each ticked branch becomes one deck. You can switch decks on and off later.</string>
+    <string name="import_check">Check the cards</string>
     <string name="import_tick_some">Tick at least one deck.</string>
     <string name="import_own_deck">becomes a deck</string>
     <string name="import_open">Show the decks in %s</string>
@@ -165,11 +166,11 @@
     <string name="import_text_deck">Cards</string>
     <string name="import_cards_title">What is on these cards?</string>
     <string name="import_cards_of">Kind of card %1$d of %2$d: %3$s</string>
-    <string name="import_words">Practice as words</string>
-    <string name="import_words_detail">You pick, type and hear them, in both directions.</string>
-    <string name="import_not_words">These aren\'t words</string>
+    <string name="import_words">Practice both sides</string>
+    <string name="import_words_detail">For words and sentences with a meaning. You pick, type and hear them, in both directions.</string>
+    <string name="import_not_words">Keep them as they are</string>
     <string name="import_not_words_detail">You see each card as it is in the deck and flip it. If it has a gap, you fill that.</string>
-    <string name="import_fixed_words">These cards are in Ankim already, and you practice them as words.</string>
+    <string name="import_fixed_words">These cards are in Ankim already, and you practice both sides.</string>
     <string name="import_fixed_cards">These cards are in Ankim already, as they are in the deck.</string>
     <string name="import_word">Word</string>
     <string name="import_meaning">Meaning</string>

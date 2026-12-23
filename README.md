@@ -55,7 +55,7 @@ a backup.
 Build it, sign it and install it. `adb` is in the SDK's `platform-tools`:
 
 ```sh
-mise run release
+mise run release # raise versionCode in app/build.gradle.kts for each APK that you give to someone
 adb install -r app/build/outputs/apk/release/ankim.apk
 ```
 
@@ -78,7 +78,8 @@ Choose a file in the app, or open or share it from another app:
 
   Each pair of brackets becomes a gap to fill. An entry ends at the next one, or at a line with `---`.
 
-Ankim asks which decks you want, which language each one teaches and what is on the cards, and suggests answers.
+Ankim shows which decks the file has, and works out the rest by itself: which language each one teaches and what is on the
+cards. It only asks what it can't tell. "Check the cards" shows you everything before it is added.
 
 Adding a newer version of the same Anki deck updates its cards and keeps your progress. In a text file, only entries that
 you didn't change keep it. A changed entry comes in as a new card without progress, and the old card stays, too.

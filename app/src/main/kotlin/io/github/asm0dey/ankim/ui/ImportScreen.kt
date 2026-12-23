@@ -235,7 +235,8 @@ private fun Decks(
         } else {
             val decks = pluralStringResource(R.plurals.import_decks, leads.size, leads.size)
             Body(stringResource(R.string.import_total, decks, notes(tickedNotes)))
-            ClayButton(stringResource(R.string.next), model::decksChosen, Modifier.fillMaxWidth(), primary = true)
+            ClayButton(stringResource(R.string.import_add), { model.decksChosen(check = false) }, Modifier.fillMaxWidth(), primary = true)
+            ClayButton(stringResource(R.string.import_check), { model.decksChosen(check = true) }, Modifier.fillMaxWidth())
         }
         ClayButton(stringResource(R.string.back), onBack, Modifier.fillMaxWidth())
     }
@@ -339,7 +340,7 @@ private fun Languages(
     Page(
         title,
         buttons = {
-            val next = if (model.answers.isEmpty()) R.string.import_add else R.string.next
+            val next = if (model.isLastPage) R.string.import_add else R.string.next
             ClayButton(stringResource(next), model::languagesChosen, Modifier.fillMaxWidth(), primary = true)
             ClayButton(stringResource(R.string.back), onBack, Modifier.fillMaxWidth())
         },
@@ -377,7 +378,7 @@ private fun Cards(
     number: Int,
     onBack: () -> Unit,
 ) {
-    val answer = model.answers[number]
+    val answer = model.answers[model.asked[number]]
     val type = answer.question.type
     val sides = answer.sides
     // Null, or whether the word is asked for.
@@ -385,12 +386,12 @@ private fun Cards(
     Page(
         stringResource(R.string.import_cards_title),
         buttons = {
-            val next = if (number + 1 < model.answers.size) R.string.next else R.string.import_add
+            val next = if (number + 1 < model.asked.size) R.string.next else R.string.import_add
             ClayButton(stringResource(next), { model.cardsChosen(number) }, Modifier.fillMaxWidth(), primary = true)
             ClayButton(stringResource(R.string.back), onBack, Modifier.fillMaxWidth())
         },
     ) {
-        Body(stringResource(R.string.import_cards_of, number + 1, model.answers.size, type.name.take(MAX_LABEL)))
+        Body(stringResource(R.string.import_cards_of, number + 1, model.asked.size, type.name.take(MAX_LABEL)))
         Samples(answer)
         when (answer.question.fixed) {
             true -> {

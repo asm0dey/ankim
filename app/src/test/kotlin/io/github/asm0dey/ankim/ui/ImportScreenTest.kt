@@ -28,7 +28,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -257,20 +256,21 @@ class ImportScreenTest {
         open(deck(notes, 1L to "Kurs", 2L to "Kurs::A1", 3L to "Kurs::A2", 4L to "Kurs::A3"))
 
         await("Which decks do you want?")
-        compose.onNodeWithText("1 deck, 48 notes").assertIsDisplayed()
-        compose.onNodeWithText("A1").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Show the decks in Kurs").performClick()
+        compose.onNodeWithText("2 decks, 48 notes").assertIsDisplayed()
+        compose.onNode(hasText("A1") and hasText("becomes a deck", substring = true)).assertIsOn()
         // The empty one isn't worth a line.
         compose.onNodeWithText("A3").assertDoesNotExist()
         tap("Kurs")
+        compose.onNodeWithText("1 deck, 48 notes").assertIsDisplayed()
+        tap("Kurs")
         compose.onNodeWithText("Tick at least one deck.").assertIsDisplayed()
-        compose.onNodeWithText("Next").assertDoesNotExist()
+        compose.onNodeWithText("Add").assertDoesNotExist()
         compose.onNode(hasText("A1") and hasClickAction()).performClick().assertIsOn()
         compose.onNode(hasText("Kurs") and hasClickAction()).fetchSemanticsNode().config[SemanticsProperties.ToggleableState] shouldBe
             ToggleableState.Indeterminate
         tap("A2")
         compose.onNodeWithText("2 decks, 48 notes").assertIsDisplayed()
-        tap("Next")
+        tap("Check the cards")
 
         await("What language does each deck teach?")
         compose.onNode(hasText("Kurs › A1") and hasText("German")).assertIsDisplayed()
@@ -308,7 +308,7 @@ class ImportScreenTest {
     @Test
     fun `sides that are the wrong way round for the language are turned`() {
         open(deck(spanish.mapIndexed { at, (one, other) -> InventedNote("$at", backwards, 1, one, other) }))
-        tap("Next")
+        tap("Check the cards")
         await("What language does this deck teach?")
         compose.onNodeWithText("English").assertIsDisplayed()
         tap("Wörter")
@@ -333,19 +333,57 @@ class ImportScreenTest {
     @Test
     fun `cards that aren't words stay as they are in the deck`() {
         open(deck(germanNotes(1)))
+        tap("Check the cards")
         tap("Next")
-        tap("Next")
-        scrollAndTap("These aren't words")
+        scrollAndTap("Keep them as they are")
         compose.onNodeWithText("Swap").assertDoesNotExist()
         tap("Add")
         await("16 added")
         items().map { it.kind }.toSet() shouldBe setOf(ItemKind.PLAIN)
     }
 
+    @Test
+    fun `the app only asks what it can't tell`() {
+        val decks = arrayOf(2L to "Kurs::A1", 3L to "Kurs::A2")
+        open(deck(germanNotes(2) + germanNotes(3, moreGerman), *decks))
+        // It knows everything here.
+        tap("Add")
+        await("16 added")
+        deckNames() shouldContainExactly listOf("Kurs::A1" to "de", "Kurs::A2" to "de")
+        items().first().run { front to back } shouldBe ("Garten" to "garden")
+    }
+
+    @Test
+    fun `a deck that seems to teach the phone's own language is asked about, and then turned`() {
+        open(deck(spanish.mapIndexed { at, (one, other) -> InventedNote("$at", backwards, 1, one, other) }))
+        tap("Add")
+        await("What language does this deck teach?")
+        tap("Wörter")
+        compose.onNode(hasSetTextAction()).performTextInput("Spanish")
+        choose("Spanish")
+        // Now it is clear which side is the word.
+        tap("Add")
+        await("6 added")
+        items().first().run { front to back } shouldBe ("casa" to "house")
+    }
+
+    @Test
+    fun `cards are asked about if the phone doesn't know their language`() {
+        languages.clear()
+        open(deck(germanNotes(1)))
+        tap("Add")
+        await("What language does this deck teach?")
+        tap("Wörter")
+        compose.onNode(hasSetTextAction()).performTextInput("Spanish")
+        choose("Spanish")
+        tap("Next")
+        await("Kind of card 1 of 1: Type 11")
+        tap("Add")
+        await("8 added")
+    }
+
     private fun importGerman() {
         open(deck(germanNotes(1)))
-        tap("Next")
-        tap("Next")
         tap("Add")
         await("8 added")
         tap("Back to Kurt")
@@ -356,7 +394,7 @@ class ImportScreenTest {
         importGerman()
         val before = items()
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         await("What language does this deck teach?")
         // There is nothing more to ask.
         tap("Add")
@@ -375,7 +413,7 @@ class ImportScreenTest {
     fun `a wrong import can be corrected after removing the deck, starting from what was chosen`() {
         runBlocking { study.deck("Other") }
         open(deck(germanNotes(1, german + moreGerman + nonsense)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         scrollAndTap("Swap")
         compose.onNode(hasText("Plural") and hasText("for example, Gärten")).performScrollTo().performClick()
@@ -385,10 +423,10 @@ class ImportScreenTest {
         remove("Wörter")
 
         open(deck(germanNotes(1, german + moreGerman + nonsense)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         await("What is on these cards?")
-        compose.onNodeWithText("These aren't words").assertExists()
+        compose.onNodeWithText("Keep them as they are").assertExists()
         compose.onNode(hasText("Word") and hasText("Bedeutung")).assertExists()
         compose.onNode(hasText("Plural") and hasText("for example, Gärten")).performScrollTo().assertIsOff()
         compose.onNode(hasText("Artikel") and hasText("der, die, das", substring = true)).assertIsOn()
@@ -402,7 +440,7 @@ class ImportScreenTest {
     fun `removing another deck changes nothing about cards that stay`() {
         runBlocking { study.deck("Other") }
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         scrollAndTap("Swap")
         compose.onNode(hasText("Plural") and hasText("for example, Gärten")).performScrollTo().performClick()
@@ -414,13 +452,13 @@ class ImportScreenTest {
 
         // The file has none of the notes that are here, but notes of the same type.
         open(deck(germanNotes(1, moreGerman), 1L to "Mehr Wörter"))
-        tap("Next")
+        tap("Check the cards")
         await("What language does this deck teach?")
         tap("Add")
         await("8 added")
         tap("Back to Kurt")
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         await("What language does this deck teach?")
         tap("Add")
         await("0 added")
@@ -434,10 +472,10 @@ class ImportScreenTest {
         // Whatever is remembered about the type, the cards count.
         runBlocking { study.dao.saveMappings(study.dao.mappings().map { it.copy(isWords = false) }) }
         open(deck(germanNotes(1)))
+        tap("Check the cards")
         tap("Next")
-        tap("Next")
-        await("These cards are in Ankim already, and you practice them as words.")
-        compose.onNodeWithText("These aren't words").assertDoesNotExist()
+        await("These cards are in Ankim already, and you practice both sides.")
+        compose.onNodeWithText("Keep them as they are").assertDoesNotExist()
         tap("Add")
         await("0 added")
         items() shouldHaveSize 8
@@ -477,7 +515,7 @@ class ImportScreenTest {
     @Test
     fun `an import can be cancelled before the first note, and nothing has changed`() {
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         await("What is on these cards?")
         // Something else has the media, so the import has to wait.
@@ -497,7 +535,7 @@ class ImportScreenTest {
     @Test
     fun `the import goes on without its screen, with a notification`() {
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         await("What is on these cards?")
         runBlocking {
@@ -655,7 +693,7 @@ class ImportScreenTest {
     @Test
     fun `a file that is opened during an import comes after it`() {
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         await("What is on these cards?")
         runBlocking {
@@ -684,7 +722,7 @@ class ImportScreenTest {
     @Test
     fun `Back goes page by page and keeps what was chosen`() {
         open(deck(germanNotes(1)))
-        tap("Next")
+        tap("Check the cards")
         tap("Next")
         scrollAndTap("Swap")
         tap("Back")
@@ -718,7 +756,11 @@ class ImportScreenTest {
         for (page in listOf("Which decks do you want?", "What language does this deck teach?", "What is on these cards?")) {
             await(page)
             check()
-            if (page != "What is on these cards?") tap("Next")
+            if (page == "Which decks do you want?") {
+                tap("Check the cards")
+            } else if (page != "What is on these cards?") {
+                tap("Next")
+            }
         }
     }
 }
