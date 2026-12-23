@@ -35,7 +35,6 @@ sealed interface DeckFile {
         /** Of the file, without its ending. */
         val name: String,
         val text: String,
-        val cardCount: Int,
     ) : DeckFile
 }
 
@@ -175,10 +174,7 @@ private fun read(
         throw BadDeckFile("This isn't an Anki deck file, and it's too large for a text file with cards.")
     }
     val text = decode(file.readBytes()).orEmpty()
-    val cards = parseMarkdownCards(text).size
-    if (cards ==
-        0
-    ) {
+    if (parseMarkdownCards(text).isEmpty()) {
         throw BadDeckFile("There are no cards in this file. Ankim reads Anki decks and text files with lines like “Q:” and “A:”.")
     }
     return DeckFile.Text(
@@ -189,7 +185,6 @@ private fun read(
             .trim()
             .take(MAX_NAME),
         text,
-        cards,
     )
 }
 

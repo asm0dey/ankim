@@ -100,9 +100,6 @@ abstract class AnkimDao {
     @Query("DELETE FROM Deck WHERE id = :id")
     abstract suspend fun deleteDeck(id: Long)
 
-    @Insert
-    abstract suspend fun insertItem(item: Item): Long
-
     @Query("SELECT * FROM Item WHERE id = :id")
     abstract suspend fun item(id: Long): Item?
 

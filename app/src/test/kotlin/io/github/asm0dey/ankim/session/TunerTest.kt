@@ -16,6 +16,7 @@ import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.PastReview
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.fsrs.Scheduled
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
@@ -42,13 +43,9 @@ class TunerTest {
     private val dao get() = study.dao
     private val now get() = study.clock.millis()
 
-    private var runs = 0
+    private fun tuner() = Tuner(study.db, study.settings, study.clock)
 
-    private fun tuner(tune: (List<List<DatedReview>>) -> FloatArray = Fsrs::tune) =
-        Tuner(study.db, study.settings, study.clock) {
-            runs++
-            tune(it)
-        }
+    private suspend fun lastRun() = study.settings.lastTunedAt.first()
 
     private suspend fun parameters() =
         study.settings.fsrsParameters
@@ -83,11 +80,8 @@ class TunerTest {
 
             tuner().run()
 
-            runs shouldBe 0
             parameters().shouldBeEmpty()
-            study.settings.lastTunedAt
-                .first()
-                .shouldBeNull()
+            lastRun().shouldBeNull()
         }
 
     @Test
@@ -95,21 +89,21 @@ class TunerTest {
         runBlocking<Unit> {
             answers()
             tuner().run()
-            runs shouldBe 1
-            study.settings.lastTunedAt.first() shouldBe now
+            val first = now
+            lastRun() shouldBe first
 
             study.clock.pass(Duration.ofDays(7).minusMillis(1))
             tuner().run()
-            runs shouldBe 1
+            lastRun() shouldBe first
 
             study.clock.pass(Duration.ofMillis(1))
             tuner().run()
-            runs shouldBe 2
+            lastRun() shouldBe now
 
             // The clock was wrong, and is right again.
             study.clock.pass(Duration.ofDays(-300))
             tuner().run()
-            runs shouldBe 3
+            lastRun() shouldBe now
         }
 
     @Test
@@ -164,43 +158,61 @@ class TunerTest {
                     .map { it.track }
                     .single { it.imported }
             dao.reviews(imported.id) shouldHaveSize 4
-            var cards = 0
+            val others = dao.tunableTracks()
+            others shouldHaveSize 100
 
-            tuner {
-                cards = it.size
-                Fsrs.tune(it)
-            }.run()
+            tuner().run()
 
-            parameters().shouldNotBeEmpty()
-            cards shouldBe 100
+            parameters() shouldBe Fsrs.tune(others.map { dao.reviews(it.id).map { DatedReview(it.at, it.rating.value) } }).toList()
             dao.tracks(imported.itemId).single { it.id == imported.id } shouldBe imported
         }
 
+    /** As after an earlier tuning. */
+    private suspend fun oldParameters() = Fsrs.tune(listOf(listOf(DatedReview(0, 3)))).also { study.settings.setFsrsParameters(it) }
+
     @Test
-    fun `without a good result the old parameters and memory stay`() =
+    fun `parameters that are of no use change nothing`() =
         runBlocking<Unit> {
             answers()
-            val old = Fsrs.tune(emptyListOfCards())
-            study.settings.setFsrsParameters(old)
+            val old = oldParameters()
             val before = dao.tunableTracks()
             val bad =
-                listOf<(List<List<DatedReview>>) -> FloatArray>(
-                    { error("No result") },
-                    { old.copyOf().also { it[3] = Float.NaN } },
-                    { old.copyOf().also { it[0] = Float.POSITIVE_INFINITY } },
-                    { floatArrayOf() },
-                    { floatArrayOf(1f, 2f) },
+                listOf(
+                    old.copyOf().also { it[3] = Float.NaN },
+                    old.copyOf().also { it[0] = Float.POSITIVE_INFINITY },
+                    floatArrayOf(),
+                    floatArrayOf(1f, 2f),
                 )
-            for (tune in bad) {
-                tuner(tune).run()
+            for (parameters in bad) {
+                shouldThrow<RuntimeException> { tuner().apply(parameters) }
                 parameters() shouldBe old.toList()
                 dao.tunableTracks() shouldBe before
-                study.clock.pass(Duration.ofDays(8))
             }
-            runs shouldBe bad.size
         }
 
-    private fun emptyListOfCards() = listOf(listOf(DatedReview(0, 3)))
+    @Test
+    fun `a tuning that fails leaves the old parameters and memory, and is tried again a week later`() =
+        runBlocking<Unit> {
+            answers()
+            val old = oldParameters()
+            val before = dao.tunableTracks()
+            val database = study.db.openHelper.writableDatabase
+            // Only the last one, so that all others are saved before.
+            database.execSQL(
+                "CREATE TRIGGER broken BEFORE UPDATE ON Track WHEN NEW.id = ${before.last().id} BEGIN SELECT RAISE(ABORT, 'no'); END",
+            )
+
+            tuner().run()
+
+            parameters() shouldBe old.toList()
+            dao.tunableTracks() shouldBe before
+            lastRun() shouldBe now
+
+            database.execSQL("DROP TRIGGER broken")
+            study.clock.pass(Duration.ofDays(7))
+            tuner().run()
+            parameters() shouldNotBe old.toList()
+        }
 
     @Test
     fun `the job runs the tuner, only while charging`() =
@@ -213,11 +225,11 @@ class TunerTest {
                         appContext: android.content.Context,
                         workerClassName: String,
                         workerParameters: WorkerParameters,
-                    ) = TuneWorker(appContext, workerParameters, tuner { throw IllegalStateException("No result") })
+                    ) = TuneWorker(appContext, workerParameters, tuner())
                 }
             TestListenableWorkerBuilder<TuneWorker>(context).setWorkerFactory(factory).build().doWork() shouldBe
                 ListenableWorker.Result.success()
-            runs shouldBe 1
+            lastRun() shouldBe now
 
             WorkManagerTestInitHelper.initializeTestWorkManager(context)
             repeat(2) { scheduleTuning(context) }
@@ -240,11 +252,11 @@ class TunerTest {
             repeat(100) { runner.know() }
             answers(99)
             tuner().run()
-            runs shouldBe 0
+            lastRun().shouldBeNull()
 
             answers(1)
             tuner().run()
-            runs shouldBe 1
+            lastRun() shouldBe now
             val known = dao.tunableTracks().filter { dao.reviews(it.id).last().rating == Rating.EASY }
             known shouldHaveSize 200
             known.map { it.dueAt!! / DAY }.toSet().size shouldBeGreaterThan 5

@@ -412,7 +412,7 @@ class SettingsScreenTest {
             runBlocking {
                 val deck = db.dao().insertDeck(Deck(name = "Rivers", enabled = true, language = null))
                 val item = Item(sourceKey = "a", deckId = deck, kind = ItemKind.WORD, position = 0, front = "Spree", back = "Spree")
-                db.dao().insertItem(item.copy(audio = names[0], image = names[1]))
+                db.dao().insertItems(listOf(item.copy(audio = names[0], image = names[1]))).single()
             }
             document("")
             show()

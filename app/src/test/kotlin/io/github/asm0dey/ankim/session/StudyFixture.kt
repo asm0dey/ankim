@@ -77,7 +77,7 @@ class StudyFixture : ExternalResource() {
         item: Item,
         tracks: List<Track>,
     ): Item {
-        val saved = item.copy(id = dao.insertItem(item))
+        val saved = item.copy(id = dao.insertItems(listOf(item)).single())
         dao.insertTracks(tracks.map { it.copy(itemId = saved.id) })
         return saved
     }

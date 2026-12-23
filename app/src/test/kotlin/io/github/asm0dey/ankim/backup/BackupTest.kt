@@ -155,19 +155,18 @@ class BackupTest {
         runBlocking {
             val dao = app.db.dao()
             val deck = dao.insertDeck(Deck(name = name, enabled = false, language = "de"))
-            val item =
-                dao.insertItem(
-                    Item(
-                        sourceKey = "a",
-                        deckId = deck,
-                        kind = ItemKind.WORD,
-                        position = 0,
-                        front = "Fluss",
-                        back = "river",
-                        audio = sound.sha(),
-                        extras = listOf(Extra("Artikel", "der", listOf("der", "die"))),
-                    ),
+            val word =
+                Item(
+                    sourceKey = "a",
+                    deckId = deck,
+                    kind = ItemKind.WORD,
+                    position = 0,
+                    front = "Fluss",
+                    back = "river",
+                    audio = sound.sha(),
+                    extras = listOf(Extra("Artikel", "der", listOf("der", "die"))),
                 )
+            val item = dao.insertItems(listOf(word)).single()
             dao.insertTracks(listOf(Track(itemId = item, kind = TrackKind.UNDERSTAND, memory = Memory(1f, 2f, 3f), dueAt = 9)))
             val track = dao.tracks(item).single()
             val session =

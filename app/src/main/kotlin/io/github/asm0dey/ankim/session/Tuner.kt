@@ -26,12 +26,11 @@ import java.time.Duration
 private const val MIN_REVIEWS = 400
 private val PAUSE = Duration.ofDays(7).toMillis()
 
-/** Fits the scheduler to the user's own answers. [tune] is slow. */
+/** Fits the scheduler to the user's own answers. */
 class Tuner(
     private val db: AnkimDatabase,
     private val settings: Settings,
     private val clock: Clock,
-    private val tune: (List<List<DatedReview>>) -> FloatArray = Fsrs::tune,
 ) {
     private val dao = db.dao()
 
@@ -45,13 +44,12 @@ class Tuner(
             val cards = dao.tunableReviews().groupBy { it.trackId }.values
             val parameters =
                 withContext(Dispatchers.Default) {
-                    tune(
+                    Fsrs.tune(
                         cards.map { card ->
                             card.map { DatedReview(it.at, it.rating.value) }
                         },
                     )
                 }
-            check(parameters.isNotEmpty() && parameters.all(Float::isFinite)) { "Tuning gave no usable parameters" }
             apply(parameters)
         } catch (e: CancellationException) {
             throw e
@@ -62,8 +60,9 @@ class Tuner(
         settings.setLastTunedAt(now)
     }
 
-    /** In one transaction, so that no answer mixes old memory with new parameters. */
-    private suspend fun apply(parameters: FloatArray) =
+    /** All or nothing, so that no answer mixes old memory with new parameters. Throws if they are of no use. */
+    internal suspend fun apply(parameters: FloatArray) {
+        check(parameters.isNotEmpty() && parameters.all(Float::isFinite)) { "Tuning gave no usable parameters" }
         db.withTransaction {
             val fsrs = Fsrs(parameters)
             // Again, because there may be new answers.
@@ -81,6 +80,7 @@ class Tuner(
             dao.updateTracks(tracks)
             settings.setFsrsParameters(parameters)
         }
+    }
 }
 
 private fun List<GivenAnswer>.toPastReviews() =

@@ -65,7 +65,7 @@ class AnkimNavTest {
                     back = "la",
                     gap = Gap("Veo […] casa.", "la", null, null, null),
                 )
-            dao.insertTracks(listOf(Track(itemId = dao.insertItem(item), kind = TrackKind.GAP, queuedAt = 0)))
+            dao.insertTracks(listOf(Track(itemId = dao.insertItems(listOf(item)).single(), kind = TrackKind.GAP, queuedAt = 0)))
         }
 
     @Test

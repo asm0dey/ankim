@@ -44,7 +44,7 @@ class AnkimDaoTest {
                 extras = listOf(Extra("Article", "das", listOf("die", "das")), Extra("Plural", "a, \"b\"\nc", emptyList())),
                 note = "m\tf\nder\tdie",
             )
-        return item.copy(id = dao.insertItem(item))
+        return item.copy(id = dao.insertItems(listOf(item)).single())
     }
 
     private suspend fun tracks(
@@ -89,7 +89,7 @@ class AnkimDaoTest {
             val gap = Gap("Ich habe […] Katze.", "eine", hint = null, meaning = null, audio = null)
             val gapCard = word.copy(id = 0, sourceKey = "gap", kind = ItemKind.GAP, gap = gap)
 
-            dao.item(dao.insertItem(gapCard))?.gap shouldBe gap
+            dao.item(dao.insertItems(listOf(gapCard)).single())?.gap shouldBe gap
             dao.item(word.id)?.gap shouldBe null
         }
 
