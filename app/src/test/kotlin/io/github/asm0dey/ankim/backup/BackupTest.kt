@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -48,11 +49,13 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.time.LocalTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 @RunWith(AndroidJUnit4::class)
 class BackupTest {
@@ -514,6 +517,91 @@ class BackupTest {
                 .single()
                 .name
         } shouldBe "Rivers"
+    }
+
+    @Test
+    fun `a damaged sound is left out, and the rest can be restored`() {
+        val picture = "a picture".toByteArray()
+        val old = phone("old")
+        val app =
+            old.study("Rivers") {
+                val dao = it.db.dao()
+                val item = dao.items(dao.itemKeys().map { key -> key.id }).single()
+                dao.updateItems(listOf(item.copy(image = picture.sha())))
+                File(old.media, picture.sha()).writeBytes(picture)
+                File(old.media, sound.sha()).writeText("a sounD")
+            }
+        val file = app.saved()
+        val new = phone("new")
+        new.start().restore(file)
+        new.start().content() shouldBe app.content()
+        new.media.list()!!.toList() shouldContainExactly listOf(picture.sha())
+    }
+
+    @Test
+    fun `a backup that is damaged while it is made never gets out`() {
+        val old = phone("old")
+        val large = ByteArray(60 shl 20) { (it * 31 shr 3).toByte() }
+        val app =
+            old.study("Rivers") {
+                val dao = it.db.dao()
+                val item = dao.items(dao.itemKeys().map { key -> key.id }).single()
+                dao.updateItems(listOf(item.copy(image = large.sha())))
+                File(old.media, large.sha()).writeBytes(large)
+            }
+        var isDamaged = false
+        val damaging =
+            thread {
+                while (!isDamaged && !Thread.interrupted()) {
+                    val zip = old.cacheDir.walk().find { it.isFile && it.name == "backup" && it.length() > 1_000_000 } ?: continue
+                    RandomAccessFile(zip, "rw").use {
+                        it.seek(500_000)
+                        val byte = it.read()
+                        it.seek(500_000)
+                        it.write(byte xor 1)
+                    }
+                    isDamaged = true
+                }
+            }
+        var isOpened = false
+        val result = runCatching { runBlocking { app.backup.save { ByteArrayOutputStream().also { isOpened = true } } } }
+        damaging.interrupt()
+        damaging.join()
+        isDamaged shouldBe true
+        isOpened shouldBe false
+        result.isFailure shouldBe true
+    }
+
+    private fun Phone.leftSave() =
+        File(cacheDir, "backup/backup").apply {
+            parentFile!!.mkdirs()
+            writeText("half a backup")
+        }
+
+    @Test
+    fun `what a killed save has left goes with the next one`() {
+        val old = phone("old")
+        val app = old.study("Rivers")
+        val left = old.leftSave()
+        app.saved()
+        left.exists() shouldBe false
+    }
+
+    @Test
+    fun `what a killed save has left goes when the app starts, but not while one is running`() {
+        val old = phone("old")
+        val left = old.leftSave()
+        runBlocking {
+            val container =
+                importing.withLock {
+                    AppContainer(old).also {
+                        delay(300)
+                        left.exists() shouldBe true
+                    }
+                }
+            withTimeout(5_000) { while (left.exists()) delay(10) }
+            container.db.close()
+        }
     }
 
     @Test

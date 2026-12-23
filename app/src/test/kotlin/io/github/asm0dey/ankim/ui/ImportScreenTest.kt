@@ -619,6 +619,25 @@ class ImportScreenTest {
     }
 
     @Test
+    fun `a cancel while the file is moved leaves nothing for a later start`() {
+        val plan = ImportPlan(listOf(DeckChoice("Rules", emptySet(), null)), emptyList())
+        val file =
+            object : File(temp.newFile().path) {
+                override fun renameTo(target: File) = super.renameTo(target).also { job.cancel() }
+            }
+        file.writeText("Q: What is a gap?\nA: a hole")
+        runBlocking {
+            val starting = launch(start = CoroutineStart.UNDISPATCHED) { job.start(file, plan) }
+            // Keeps start() from cleaning up, which needs this thread. The app could be killed now.
+            Thread.sleep(500)
+            job.state.value shouldBe ImportState.Running(0f, isCancelling = true)
+            ImportJob(context, study.db, { Fsrs() }, mediaDir).state.value shouldBe ImportState.Idle
+            starting.join()
+        }
+        job.isOverForGood()
+    }
+
+    @Test
     fun `the notification cancels like the screen`() {
         val old = leftJob()
         old.state.value shouldBe ImportState.Running(0f)

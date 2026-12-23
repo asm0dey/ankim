@@ -112,7 +112,10 @@ class ImportJob(
                 directory.deleteRecursively()
                 directory.mkdirs()
                 if (!file.renameTo(deck)) throw IOException("The deck file can't be moved")
-                plan.writeText(chosen.toJson())
+                // Under the lock, or a cancel could delete the plan just before it is written.
+                synchronized(this@ImportJob) {
+                    if ((current.value as? ImportState.Running)?.isCancelling != true) plan.writeText(chosen.toJson())
+                }
             }
         } catch (e: IOException) {
             Log.w(TAG, "The import can't start", e)

@@ -41,9 +41,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -84,27 +84,36 @@ class Backup(
     private val db: AnkimDatabase,
     private val mediaDir: File,
 ) {
+    /** Where a backup is made. */
+    private val making = File(context.cacheDir, "backup")
+
+    /** What a killed [save] has left. Waits for one that is running. */
+    suspend fun clear() =
+        importing.withLock {
+            withContext(Dispatchers.IO) { making.deleteRecursively() }
+        }
+
     /**
-     * Makes and checks the whole backup before it calls [open], so that nothing happens to an older file there if that fails.
-     * Throws an [IOException] when the other side or the phone is full.
+     * Makes the whole backup and checks that it can be restored before it calls [open], so that nothing happens to an older file
+     * there if that fails. Throws an [IOException] when the other side or the phone is full.
+     *
+     * Returns how many media are left out, because they are missing or damaged here.
      */
-    suspend fun save(open: () -> OutputStream) =
+    suspend fun save(open: () -> OutputStream): Int =
         importing.withLock {
             withContext(Dispatchers.IO) {
                 val caller = currentCoroutineContext()
-                val directory = Files.createTempDirectory(context.cacheDir.toPath(), "backup").toFile()
                 try {
-                    val database = File(directory, DATABASE)
+                    making.deleteRecursively()
+                    // Where it is restored to as a trial.
+                    val trial = File(making, "trial").apply { mkdirs() }
+                    val database = File(making, DATABASE)
                     copyDatabase(database)
-                    val media =
-                        db
-                            .dao()
-                            .usedMedia()
-                            .map { File(mediaDir, it) }
-                            .filter(File::exists)
+                    val used = db.dao().usedMedia()
+                    val media = used.map { File(mediaDir, it) }.filter { file -> file.isIntact { caller.ensureActive() } }
                     // Answers can't be saved on a phone that is full.
-                    if (media.sumOf { it.length() } + database.length() > free()) throw NotEnoughSpace()
-                    val backup = File(directory, "backup")
+                    if (media.sumOf { it.length() } + 3 * database.length() > free()) throw NotEnoughSpace()
+                    val backup = File(making, "backup")
                     val zip = ZipOutputStream(backup.outputStream().buffered())
 
                     fun put(
@@ -125,13 +134,12 @@ class Backup(
                     zip.setLevel(0)
                     for (file in media) put("$MEDIA/${file.name}", file)
                     zip.close()
-                    // Compares the checksums of all entries.
-                    ZipFile(backup).use { file ->
-                        for (entry in file.entries()) file.getInputStream(entry).use { it.copyChecked(Nowhere) { caller.ensureActive() } }
-                    }
+                    backup.inputStream().buffered().use { unpack(it, trial, keepsMedia = false) }
+                    check(trial)
                     open().use { out -> backup.inputStream().use { it.copyChecked(out) { caller.ensureActive() } } }
+                    used.size - media.size
                 } finally {
-                    directory.deleteRecursively()
+                    making.deleteRecursively()
                 }
             }
         }
@@ -145,12 +153,8 @@ class Backup(
             source.copyTo(copy)
             if (log.exists()) log.copyTo(File("${copy.path}-wal"))
         }
-        openQuietly(copy).use {
-            // A checkpoint of the copy: now all is in one file.
-            it.rawQuery("PRAGMA journal_mode = DELETE", null).use { cursor -> cursor.moveToFirst() }
-            // What couldn't be restored must not replace an older backup.
-            checkTables(it)
-        }
+        // A checkpoint of the copy: now all is in one file.
+        openQuietly(copy).use { it.rawQuery("PRAGMA journal_mode = DELETE", null).use { cursor -> cursor.moveToFirst() } }
     }
 
     /**
@@ -165,7 +169,7 @@ class Backup(
                     directory.deleteRecursively()
                     File(directory, MEDIA).mkdirs()
                     try {
-                        unpack(input, directory)
+                        unpack(input, directory, keepsMedia = true)
                         check(directory)
                     } catch (e: Exception) {
                         when (e) {
@@ -188,9 +192,11 @@ class Backup(
     @SuppressLint("UsableSpace")
     private fun free() = context.filesDir.usableSpace - SPARE_BYTES
 
+    /** Checks the media in any case, but only writes them if it [keepsMedia]. */
     private suspend fun unpack(
         input: InputStream,
         directory: File,
+        keepsMedia: Boolean,
     ) {
         val caller = currentCoroutineContext()
         var spare = free()
@@ -204,43 +210,32 @@ class Backup(
         val version = JSONObject(String(head, 0, length))
         if (version.getInt("format") > FORMAT || version.getInt("schema") > SCHEMA) throw BadBackup(NEWER)
 
+        val names = HashSet<String>()
         while (true) {
             val name = zip.nextEntry?.name ?: break
             val hash = name.removePrefix("$MEDIA/").takeIf { it != name }
             // Only these names, so none can lead anywhere else.
             val isKnown = if (hash == null) name == DATABASE || name == SETTINGS_FILE else mediaName.matches(hash)
             val file = File(directory, name)
-            if (!isKnown || file.exists()) throw BadBackup(DAMAGED)
+            if (!isKnown || !names.add(name)) throw BadBackup(DAMAGED)
             var size = 0L
             val digest = MessageDigest.getInstance("SHA-256")
-            file.outputStream().use { output ->
-                val hashing =
-                    object : OutputStream() {
-                        override fun write(byte: Int) = error("Not used")
-
-                        override fun write(
-                            bytes: ByteArray,
-                            offset: Int,
-                            length: Int,
-                        ) {
-                            digest.update(bytes, offset, length)
-                            output.write(bytes, offset, length)
-                        }
-                    }
+            val output = if (hash == null || keepsMedia) file.outputStream() else null
+            DigestOutputStream(output ?: Nowhere, digest).use { hashing ->
                 zip.copyChecked(hashing) { count ->
                     caller.ensureActive()
                     size += count
-                    spare -= count
+                    if (output != null) spare -= count
                     if (name == SETTINGS_FILE && size > MAX_SETTINGS) throw BadBackup(DAMAGED)
                     if (spare < 0) throw NotEnoughSpace()
                 }
                 // What is moved into place later must be on the disk.
-                output.fd.sync()
+                output?.fd?.sync()
             }
             if (hash != null && digest.digest().toHexString() != hash) throw BadBackup(DAMAGED)
         }
-        val isComplete = File(directory, DATABASE).exists() && File(directory, SETTINGS_FILE).exists()
-        if (!isComplete || File(directory, MEDIA).list()?.size != version.getInt("media")) throw BadBackup(DAMAGED)
+        // Two besides the media.
+        if (DATABASE !in names || SETTINGS_FILE !in names || names.size - 2 != version.getInt("media")) throw BadBackup(DAMAGED)
     }
 
     private suspend fun check(directory: File) {
@@ -259,6 +254,16 @@ class Backup(
         checkSettings(File(directory, SETTINGS_FILE))
     }
 }
+
+/** Whether it is there with the content that its name stands for. */
+private fun File.isIntact(check: () -> Unit): Boolean =
+    try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        inputStream().use { it.copyChecked(DigestOutputStream(Nowhere, digest)) { check() } }
+        digest.digest().toHexString() == name
+    } catch (_: IOException) {
+        false
+    }
 
 private object Nowhere : OutputStream() {
     override fun write(byte: Int) = Unit

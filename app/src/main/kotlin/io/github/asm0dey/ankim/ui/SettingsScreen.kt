@@ -124,13 +124,20 @@ class SettingsViewModel(
             var isTouched = false
             var isSaved = false
             try {
-                backup.save {
-                    isTouched = true
-                    // The old file can be longer.
-                    files.openOutputStream(target, "wt") ?: throw IOException("The other app gives no file")
-                }
+                val leftOut =
+                    backup.save {
+                        isTouched = true
+                        try {
+                            // The old file can be longer.
+                            files.openOutputStream(target, "wt") ?: throw IOException("The other app gives no file")
+                        } catch (e: Exception) {
+                            // It can have been emptied already.
+                            isTouched = !hasContent(target)
+                            throw e
+                        }
+                    }
                 isSaved = true
-                news = BackupNews.Saved
+                news = BackupNews.Saved(leftOut)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -155,6 +162,15 @@ class SettingsViewModel(
         } catch (e: Exception) {
             Log.w("Settings", "The size of the file isn't known", e)
             null
+        }
+
+    /** False if nobody can tell. */
+    private fun hasContent(file: Uri): Boolean =
+        try {
+            files.openInputStream(file)?.use { it.read() >= 0 } ?: false
+        } catch (e: Exception) {
+            Log.w("Settings", "The file can't be read", e)
+            false
         }
 
     private fun delete(target: Uri): Boolean =
@@ -213,7 +229,10 @@ class SettingsViewModel(
 }
 
 sealed interface BackupNews {
-    data object Saved : BackupNews
+    /** Without [leftOut] media, which are missing or damaged here. */
+    data class Saved(
+        val leftOut: Int,
+    ) : BackupNews
 
     /** [isHalf] when the chosen file has lost what was in it. */
     data class NotSaved(
@@ -373,8 +392,10 @@ private fun News(
             LaunchedEffect(Unit) { onRestart() }
         }
 
-        BackupNews.Saved -> {
-            NewsDialog(stringResource(R.string.backup_saved), stringResource(R.string.backup_saved_detail), model::newsSeen)
+        is BackupNews.Saved -> {
+            val missing = news.leftOut.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.backup_left_out, it, it) }
+            val text = listOfNotNull(missing, stringResource(R.string.backup_saved_detail)).joinToString("\n\n")
+            NewsDialog(stringResource(R.string.backup_saved), text, model::newsSeen)
         }
 
         is BackupNews.NotSaved -> {

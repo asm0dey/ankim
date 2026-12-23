@@ -24,7 +24,10 @@ import io.github.asm0dey.ankim.session.SessionRunner
 import io.github.asm0dey.ankim.session.TuneWorker
 import io.github.asm0dey.ankim.session.Tuner
 import io.github.asm0dey.ankim.session.Voice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -45,7 +48,7 @@ class AppContainer(
 
     /** Recordings and pictures of all decks. */
     val mediaDir = File(context.filesDir, "media")
-    val backup = Backup(context, db, mediaDir)
+    val backup = Backup(context, db, mediaDir).also { CoroutineScope(Dispatchers.IO).launch { it.clear() } }
     val voice = Voice(context, mediaDir)
     val runner = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, voice::canSay)
     val tuner = Tuner(db, settings, clock)

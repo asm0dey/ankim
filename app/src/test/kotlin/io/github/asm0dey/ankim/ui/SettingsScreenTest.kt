@@ -36,6 +36,10 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.backup.Backup
+import io.github.asm0dey.ankim.data.AnkimDatabase
+import io.github.asm0dey.ankim.data.Deck
+import io.github.asm0dey.ankim.data.Item
+import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.ankimDatabase
 import io.github.asm0dey.ankim.importer.importing
 import io.github.asm0dey.ankim.session.StudyFixture
@@ -56,6 +60,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -317,7 +322,10 @@ class SettingsScreenTest {
     ) {
         document = temp.newFile().apply { writeText(content) }
         Robolectric.buildContentProvider(Documents::class.java).create("files")
-        shadowOf(app.contentResolver).registerOutputStreamSupplier(file, open)
+        shadowOf(app.contentResolver).run {
+            registerOutputStreamSupplier(file, open)
+            registerInputStreamSupplier(file) { document.inputStream() }
+        }
     }
 
     /** The study's own database is only in memory, so its file can't be copied. */
@@ -341,11 +349,50 @@ class SettingsScreenTest {
         document.exists() shouldBe false
     }
 
-    private fun withRealDatabase(test: () -> Unit) {
+    @Test
+    fun `a file that can't even be opened hasn't lost anything`() =
+        withRealDatabase {
+            document("an older backup") { throw FileNotFoundException("The other app is out of order") }
+            show()
+            tap("Save a backup")
+            await("Nothing was changed.")
+            document.readText() shouldBe "an older backup"
+        }
+
+    @Test
+    fun `a file that was emptied before the opening failed is lost`() =
+        withRealDatabase {
+            document("an older backup") {
+                document.writeText("")
+                throw FileNotFoundException("The other app is out of order")
+            }
+            show()
+            tap("Save a backup")
+            await("The file you chose is incomplete now and can't be restored.")
+        }
+
+    @Test
+    fun `the user hears about media that aren't in the backup`() =
+        withRealDatabase { db ->
+            val names = listOf("a", "b").map { it.repeat(64) }
+            File(temp.root, names[0]).writeText("not what its name says")
+            runBlocking {
+                val deck = db.dao().insertDeck(Deck(name = "Rivers", enabled = true, language = null))
+                val item = Item(sourceKey = "a", deckId = deck, kind = ItemKind.WORD, position = 0, front = "Spree", back = "Spree")
+                db.dao().insertItem(item.copy(audio = names[0], image = names[1]))
+            }
+            document("")
+            show()
+            tap("Save a backup")
+            await("Your backup is saved.")
+            await("2 sounds or pictures aren't in it")
+        }
+
+    private fun withRealDatabase(test: (AnkimDatabase) -> Unit) {
         val db = ankimDatabase(app, "ankim.db").build()
         backup = Backup(app, db, temp.root)
         runBlocking { db.dao().decks() }
-        test()
+        test(db)
         db.close()
     }
 
