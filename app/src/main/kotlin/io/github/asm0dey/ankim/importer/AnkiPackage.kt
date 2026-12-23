@@ -440,12 +440,19 @@ private fun SQLiteDatabase.checkTables(): Boolean {
 // Android doesn't have the `unicase` collation that the names in these tables use. An index on a name would need it,
 // hence NOT INDEXED, and nothing here may sort, compare or filter by name.
 
+/**
+ * For the table `fields`. In a table without row ids, the SQLite of Android 8 takes an index that has all columns of the
+ * query in spite of NOT INDEXED. No index has this one.
+ */
+private const val NO_INDEX = "WHERE typeof(config) != ''"
+
 private fun SQLiteDatabase.checkSize(
     table: String,
     column: String,
     limit: Long = MAX_LIST,
+    where: String = "",
 ) {
-    val size = rows("SELECT total(length(CAST($column AS BLOB))) FROM $table NOT INDEXED", limit = 1) { it.getLong(0) }.single()
+    val size = rows("SELECT total(length(CAST($column AS BLOB))) FROM $table NOT INDEXED $where", limit = 1) { it.getLong(0) }.single()
     if (size > limit) throw BadDeckFile(TOO_LARGE)
 }
 
@@ -458,10 +465,10 @@ private fun SQLiteDatabase.noteTypes(): List<AnkiNoteType> {
     checkSize("notetypes", "name")
     // Styles, which can have whole fonts in them. Old files have the same limit.
     checkSize("notetypes", "config", MAX_VALUE.toLong())
-    checkSize("fields", "name")
+    checkSize("fields", "name", where = NO_INDEX)
     checkSize("templates", "config")
     val fields =
-        rows("SELECT ntid, name FROM fields NOT INDEXED ORDER BY ntid, ord") { it.getLong(0) to it.getString(1) }
+        rows("SELECT ntid, name FROM fields NOT INDEXED $NO_INDEX ORDER BY ntid, ord") { it.getLong(0) to it.getString(1) }
             .groupBy({ it.first }, { it.second })
     val templates =
         rows("SELECT ntid, ord, $CONFIG FROM templates NOT INDEXED ORDER BY ntid, ord") {
