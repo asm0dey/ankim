@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Without media: with more than 25 MB, Android would save nothing at all. -->
+    <cloud-backup>
+        <include
+            domain="database"
+            path="." />
+        <include
+            domain="file"
+            path="datastore" />
+    </cloud-backup>
+    <!-- Straight to another phone there is no limit. -->
+    <device-transfer>
+        <include
+            domain="database"
+            path="." />
+        <include
+            domain="file"
+            path="datastore" />
+        <include
+            domain="file"
+            path="media" />
+        <exclude
+            domain="file"
+            path="media/staging" />
+    </device-transfer>
+</data-extraction-rules>

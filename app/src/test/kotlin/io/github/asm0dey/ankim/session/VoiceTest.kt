@@ -155,6 +155,10 @@ class VoiceTest {
         say(word("Dative, masculine", kind = ItemKind.PLAIN))
         spoken.shouldBeEmpty()
         voice.canSay(word("Dative, masculine", kind = ItemKind.PLAIN), "de") shouldBe false
-        voice.canSay(word("Dative, masculine", audio = "sound", kind = ItemKind.PLAIN), null) shouldBe true
+        val recorded = word("Dative, masculine", audio = "sound", kind = ItemKind.PLAIN)
+        // Android's own backup leaves the recordings out.
+        voice.canSay(recorded, null) shouldBe false
+        media.newFile("sound")
+        voice.canSay(recorded, null) shouldBe true
     }
 }

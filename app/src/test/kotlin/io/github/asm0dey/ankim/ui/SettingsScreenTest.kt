@@ -3,9 +3,15 @@ package io.github.asm0dey.ankim.ui
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.net.Uri
 import android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
 import android.provider.Settings.EXTRA_APP_PACKAGE
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -21,11 +27,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.asm0dey.ankim.backup.Backup
+import io.github.asm0dey.ankim.data.ankimDatabase
 import io.github.asm0dey.ankim.session.StudyFixture
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -36,7 +46,9 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.time.LocalTime
 
 @RunWith(AndroidJUnit4::class)
@@ -55,9 +67,16 @@ class SettingsScreenTest {
     private val notifications = shadowOf(app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
     private var showsNotices = false
 
+    private var backup: Backup? = null
+    private var restarts = 0
+
     private fun show() {
-        val model = SettingsViewModel(study.db, study.settings, temp.root)
-        compose.setContent { AnkimTheme { Surface { SettingsScreen(model, onNotices = { showsNotices = true }, onLeave = {}) } } }
+        val model = SettingsViewModel(study.db, study.settings, temp.root, backup ?: Backup(app, study.db, temp.root), app.contentResolver)
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                AnkimTheme { Surface { SettingsScreen(model, { showsNotices = true }, { restarts++ }, onLeave = {}) } }
+            }
+        }
         await("Settings")
     }
 
@@ -180,6 +199,80 @@ class SettingsScreenTest {
         until { !File(temp.root, unused).exists() }
         runBlocking { study.dao.itemKeys().size } shouldBe 2
         until { compose.onAllNodes(hasText("Rivers")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** Picks [file] whenever a file is asked for. */
+    private val picker =
+        object : ActivityResultRegistryOwner {
+            override val activityResultRegistry =
+                object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(
+                        requestCode: Int,
+                        contract: ActivityResultContract<I, O>,
+                        input: I,
+                        options: ActivityOptionsCompat?,
+                    ) {
+                        dispatchResult(requestCode, file)
+                    }
+                }
+        }
+    private val file = Uri.parse("content://files/backup.zip")
+
+    @Test
+    fun `a restore asks first, and then the app starts again`() {
+        shadowOf(app.contentResolver).registerInputStream(file, File("../NOTICE").inputStream())
+        show()
+        tap("Restore a backup")
+        compose.onNodeWithText("Everything that is in Ankim now will be replaced", substring = true).assertIsDisplayed()
+        choose("Cancel")
+        tap("Restore a backup")
+        choose("Restore")
+        await("This backup is damaged, or it isn't one from Ankim.")
+        await("Nothing was changed.")
+        choose("Close")
+        restarts shouldBe 0
+    }
+
+    @Test
+    fun `the app starts again after a restore`() {
+        val db = ankimDatabase(app, "ankim.db").build()
+        val saved = ByteArrayOutputStream()
+        runBlocking { Backup(app, db, temp.root).save(saved) }
+        db.close()
+        shadowOf(app.contentResolver).registerInputStream(file, saved.toByteArray().inputStream())
+        show()
+        tap("Restore a backup")
+        choose("Restore")
+        until { restarts == 1 }
+    }
+
+    @Test
+    fun `a backup is written to the file that the user picks`() {
+        val db = ankimDatabase(app, "ankim.db").build()
+        val saved = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(file, saved)
+        backup = Backup(app, db, temp.root)
+        show()
+        tap("Save a backup")
+        await("Your backup is saved.")
+        saved.size() shouldBeGreaterThan 1000
+        db.close()
+    }
+
+    @Test
+    fun `saving says how it went`() {
+        shadowOf(app.contentResolver).registerOutputStreamSupplier(file) { throw IOException("The other app is out of order") }
+        show()
+        tap("Save a backup")
+        await("The backup couldn't be saved. Is there enough space?")
+        choose("Close")
+    }
+
+    @Test
+    fun `missing sounds and pictures are pointed out`() {
+        runBlocking { study.word(study.deck("Rivers"), "Spree").let { study.dao.updateItems(listOf(it.copy(audio = "a".repeat(64)))) } }
+        show()
+        await("Some sounds and pictures are missing.")
     }
 
     @Test

@@ -241,10 +241,26 @@ internal fun ConfirmDialog(
     ClayButton(confirm, onConfirm, Modifier.fillMaxWidth(), textColor = MaterialTheme.colorScheme.error)
 }
 
-/** While something can't be interrupted. */
+/** While the user has to wait. */
 @Composable
-internal fun BusyDialog(text: String) =
-    ClayDialog(onClose = {}) {
-        News(text)
-        LinearProgressIndicator(Modifier.fillMaxWidth().height(12.dp), trackColor = MaterialTheme.colorScheme.outlineVariant)
+internal fun BusyDialog(
+    text: String,
+    onCancel: (() -> Unit)?,
+) = ClayDialog(onClose = {}) {
+    News(text)
+    LinearProgressIndicator(Modifier.fillMaxWidth().height(12.dp), trackColor = MaterialTheme.colorScheme.outlineVariant)
+    if (onCancel != null) ClayButton(stringResource(R.string.cancel), onCancel, Modifier.fillMaxWidth())
+}
+
+@Composable
+internal fun NewsDialog(
+    title: String,
+    text: String,
+    onClose: () -> Unit,
+) = ClayDialog(onClose) {
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PageTitle(title)
+        Body(text)
     }
+    ClayButton(stringResource(R.string.close), onClose, Modifier.fillMaxWidth(), primary = true)
+}

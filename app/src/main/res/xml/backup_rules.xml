@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For Android 11 and older. Without media: with more than 25 MB, Android would save nothing at all. -->
+<full-backup-content>
+    <include
+        domain="database"
+        path="." />
+    <include
+        domain="file"
+        path="datastore" />
+</full-backup-content>

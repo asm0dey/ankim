@@ -1,11 +1,22 @@
 package io.github.asm0dey.ankim.data
 
+import android.content.Context
 import androidx.room.Database
+import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** The version of the tables. Each step up needs a migration in [ankimDatabase], which also serves older backups. */
+const val SCHEMA = 1
+
+/** The database called [name], which can also be a path. */
+fun ankimDatabase(
+    context: Context,
+    name: String,
+): RoomDatabase.Builder<AnkimDatabase> = Room.databaseBuilder(context, AnkimDatabase::class.java, name)
 
 // No destructive migration fallback: progress must survive app updates.
 @Database(
@@ -19,7 +30,7 @@ import org.json.JSONObject
         Session::class,
         KurtRow::class,
     ],
-    version = 1,
+    version = SCHEMA,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

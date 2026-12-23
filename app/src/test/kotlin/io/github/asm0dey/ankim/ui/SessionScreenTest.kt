@@ -63,9 +63,11 @@ import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Review
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.Memory
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.session.SessionEnd
+import io.github.asm0dey.ankim.session.SessionRunner
 import io.github.asm0dey.ankim.session.StudyFixture
 import io.github.asm0dey.ankim.session.Voice
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
@@ -137,7 +139,15 @@ class SessionScreenTest {
     private val spoken get() = phoneVoice().spokenTextList
 
     private fun newModel(mode: Mode) =
-        SessionViewModel(study.runner(voice::canSpeak), study.dao, voice, media.root, SavedStateHandle(mapOf("mode" to mode.name)))
+        SessionViewModel(
+            SessionRunner(study.db, { Fsrs() }, study.settings, study.clock, voice::canSay),
+            study.dao,
+            voice,
+            media.root,
+            SavedStateHandle(
+                mapOf("mode" to mode.name),
+            ),
+        )
 
     @Composable
     private fun Screen() {

@@ -491,6 +491,20 @@ class DeckImporterTest {
         }
 
     @Test
+    fun `adding a deck again brings back media that the phone has lost`() =
+        runBlocking<Unit> {
+            val media = mapOf("p.jpg" to ByteArray(10), "s.mp3" to ByteArray(20), "w.mp3" to ByteArray(30))
+            import(deckFile(withMedia.asSequence(), media = media))
+            val before = everything()
+            val files = mediaFiles()
+            // As after a restore by Android, which leaves media out.
+            mediaDir.deleteRecursively()
+            import(deckFile(withMedia.asSequence(), media = media)) shouldBe ImportSummary(0, 0, 0)
+            mediaFiles() shouldBe files
+            everything() shouldBe before
+        }
+
+    @Test
     fun `a card that changes its kind keeps its progress`() =
         runBlocking<Unit> {
             val gap = Note("n", PAIRS, "Ich ___ müde.", "bin")

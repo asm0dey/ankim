@@ -34,7 +34,7 @@ class Voice(
         item: Item,
         language: String?,
         isSentence: Boolean = false,
-    ): Boolean = item.recording(isSentence) != null || (item.text(isSentence) != null && canSpeak(language))
+    ): Boolean = recording(item, isSentence) != null || (item.text(isSentence) != null && canSpeak(language))
 
     /** The word, or with [isSentence] the whole sentence of its gap. Stops what is still being said. */
     fun say(
@@ -43,9 +43,15 @@ class Voice(
         isSentence: Boolean = false,
     ) = thread.execute {
         hush()
-        val file = item.recording(isSentence)?.let { File(mediaDir, it) }?.takeIf(File::exists)
+        val file = recording(item, isSentence)
         if (file == null || !play(file)) item.text(isSentence)?.let { speak(spoken(it), language) }
     }
+
+    /** Null also when the file is missing: Android's own backup leaves it out. */
+    private fun recording(
+        item: Item,
+        isSentence: Boolean,
+    ) = (if (isSentence) item.gap?.audio else item.audio)?.let { File(mediaDir, it) }?.takeIf(File::exists)
 
     fun stop() = thread.execute(::hush)
 
@@ -83,8 +89,6 @@ class Voice(
         phone.speak(text, TextToSpeech.QUEUE_FLUSH, null, "answer")
     }
 }
-
-private fun Item.recording(isSentence: Boolean) = if (isSentence) gap?.audio else audio
 
 /** Null for a plain card: it can be in any language, such as a question about the one that the deck teaches. */
 private fun Item.text(isSentence: Boolean) =

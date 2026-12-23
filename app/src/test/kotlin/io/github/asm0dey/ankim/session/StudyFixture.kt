@@ -63,7 +63,10 @@ class StudyFixture : ExternalResource() {
     }
 
     fun runner(canSpeak: (String?) -> Boolean = { false }) =
-        SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, canSpeak)
+        SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock) { item, language ->
+            item.audio != null ||
+                canSpeak(language)
+        }
 
     suspend fun deck(
         name: String,

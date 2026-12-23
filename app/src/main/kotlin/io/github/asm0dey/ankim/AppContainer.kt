@@ -4,14 +4,17 @@ import android.app.Application
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
-import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
-import io.github.asm0dey.ankim.data.AnkimDatabase
+import io.github.asm0dey.ankim.backup.Backup
+import io.github.asm0dey.ankim.backup.DATABASE
+import io.github.asm0dey.ankim.backup.SETTINGS
+import io.github.asm0dey.ankim.backup.finishRestore
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Settings
+import io.github.asm0dey.ankim.data.ankimDatabase
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.importer.DeckFiles
 import io.github.asm0dey.ankim.importer.ImportJob
@@ -31,14 +34,20 @@ import java.time.ZoneId
 class AppContainer(
     context: Context,
 ) {
+    init {
+        // Before anything is opened.
+        finishRestore(context)
+    }
+
     val clock: Clock = PhoneClock
-    val db = Room.databaseBuilder(context, AnkimDatabase::class.java, "ankim.db").build()
-    val settings = Settings(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") })
+    val db = ankimDatabase(context, DATABASE).build()
+    val settings = Settings(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile(SETTINGS) })
 
     /** Recordings and pictures of all decks. */
     val mediaDir = File(context.filesDir, "media")
+    val backup = Backup(context, db, mediaDir)
     val voice = Voice(context, mediaDir)
-    val runner = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, voice::canSpeak)
+    val runner = SessionRunner(db, { Fsrs(settings.fsrsParameters.first()) }, settings, clock, voice::canSay)
     val tuner = Tuner(db, settings, clock)
 
     val deckFiles = DeckFiles(context.contentResolver, File(context.cacheDir, "import")).also { it.clear() }

@@ -1,6 +1,14 @@
 package io.github.asm0dey.ankim.ui
 
+import android.annotation.SuppressLint
+import android.content.ContentResolver
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,15 +43,23 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import io.github.asm0dey.ankim.R
+import io.github.asm0dey.ankim.backup.Backup
+import io.github.asm0dey.ankim.backup.BadBackup
 import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Deck
 import io.github.asm0dey.ankim.data.Settings
+import io.github.asm0dey.ankim.importer.NotEnoughSpace
 import io.github.asm0dey.ankim.importer.removeDeck
 import io.github.asm0dey.ankim.ui.theme.ClayButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import android.provider.Settings as PhoneSettings
@@ -53,17 +69,29 @@ class SettingsViewModel(
     private val db: AnkimDatabase,
     val settings: Settings,
     private val mediaDir: File,
+    private val backup: Backup,
+    private val files: ContentResolver,
 ) : ViewModel() {
     /** Null until they are loaded. */
     var decks by mutableStateOf<List<Deck>?>(null)
         private set
 
-    /** It can take a while, because it waits for an import. */
-    var isRemoving by mutableStateOf(false)
+    /** Whether cards refer to files that aren't there. Android's own backup leaves them out. */
+    var isMissingMedia by mutableStateOf(false)
+        private set
+
+    /** What goes on, as a string to show. All of it can take a while, because it waits for an import. */
+    var busy by mutableStateOf<Int?>(null)
+        private set
+    private var work: Job? = null
+
+    /** How a backup or a restore ended, until the user has seen it. */
+    var news by mutableStateOf<BackupNews?>(null)
         private set
 
     suspend fun load() {
         decks = db.dao().decks()
+        isMissingMedia = withContext(Dispatchers.IO) { db.dao().usedMedia().any { !File(mediaDir, it).exists() } }
     }
 
     fun save(change: suspend Settings.() -> Unit) {
@@ -80,15 +108,102 @@ class SettingsViewModel(
         }
     }
 
-    fun remove(deck: Deck) {
-        if (isRemoving) return
-        isRemoving = true
-        viewModelScope.launch {
+    fun remove(deck: Deck) =
+        work(R.string.settings_removing) {
             removeDeck(db, mediaDir, deck.id)
             load()
-            isRemoving = false
+        }
+
+    fun saveBackup(target: Uri) =
+        work(R.string.backup_saving) {
+            var isSaved = false
+            try {
+                withContext(Dispatchers.IO) {
+                    // It can be an old file that was longer.
+                    val out = files.openOutputStream(target, "wt") ?: throw IOException("The other app gives no file")
+                    out.use { backup.save(it) }
+                }
+                isSaved = true
+                news = BackupNews.Saved
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The other app can throw anything.
+                Log.w("Settings", "The backup can't be saved", e)
+                news = BackupNews.NotSaved
+            } finally {
+                // Half a backup is worse than none.
+                if (!isSaved) withContext(NonCancellable + Dispatchers.IO) { delete(target) }
+            }
+        }
+
+    private fun delete(target: Uri) {
+        try {
+            DocumentsContract.deleteDocument(files, target)
+        } catch (e: Exception) {
+            Log.w("Settings", "The incomplete backup stays", e)
         }
     }
+
+    // It is closed below. Lint doesn't see that, because it is opened on another thread.
+    @SuppressLint("Recycle")
+    fun restore(source: Uri) =
+        work(R.string.backup_restoring) {
+            news =
+                try {
+                    val input =
+                        withContext(Dispatchers.IO) { files.openInputStream(source) } ?: throw IOException("The other app gives no file")
+                    input.use { backup.restore(it) }
+                    BackupNews.Restored
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: BadBackup) {
+                    BackupNews.NotRestored(e.reason)
+                } catch (_: NotEnoughSpace) {
+                    BackupNews.NotRestored(null)
+                } catch (e: Exception) {
+                    Log.w("Settings", "The backup can't be read", e)
+                    BackupNews.NotRestored("This file can't be opened. Save it on your phone and choose it from there.")
+                }
+        }
+
+    fun cancel() {
+        work?.cancel()
+    }
+
+    fun newsSeen() {
+        news = null
+    }
+
+    private fun work(
+        what: Int,
+        action: suspend () -> Unit,
+    ) {
+        if (busy != null) return
+        busy = what
+        work =
+            viewModelScope.launch {
+                try {
+                    action()
+                } finally {
+                    busy = null
+                }
+            }
+    }
+}
+
+sealed interface BackupNews {
+    data object Saved : BackupNews
+
+    data object NotSaved : BackupNews
+
+    /** The app has to start again. */
+    data object Restored : BackupNews
+
+    /** The [reason] is null when the phone is full. */
+    data class NotRestored(
+        val reason: String?,
+    ) : BackupNews
 }
 
 private enum class Asked { MINUTES, USUAL, EVENING }
@@ -97,6 +212,7 @@ private enum class Asked { MINUTES, USUAL, EVENING }
 fun SettingsScreen(
     model: SettingsViewModel,
     onNotices: () -> Unit,
+    onRestart: () -> Unit,
     onLeave: () -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
@@ -148,6 +264,9 @@ fun SettingsScreen(
                 }
             }
         }
+        if (model.isMissingMedia) Body(stringResource(R.string.settings_missing_media))
+        Section(stringResource(R.string.backup))
+        BackupRows(model)
         Group { ValueRow(stringResource(R.string.settings_licenses), null, onNotices) }
     }
     when (asked) {
@@ -186,7 +305,65 @@ fun SettingsScreen(
             onClose = { removing = null },
         )
     }
-    if (model.isRemoving) BusyDialog(stringResource(R.string.settings_removing))
+    model.busy?.let { busy ->
+        BusyDialog(stringResource(busy), onCancel = model::cancel.takeIf { busy != R.string.settings_removing })
+    }
+    News(model, onRestart)
+}
+
+@Composable
+private fun BackupRows(model: SettingsViewModel) {
+    var asksRestore by rememberSaveable { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri: Uri? -> uri?.let(model::saveBackup) }
+    val open = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? -> uri?.let(model::restore) }
+    Group {
+        ValueRow(stringResource(R.string.backup_save), stringResource(R.string.backup_save_detail)) {
+            save.launch("ankim-${LocalDate.now()}.zip")
+        }
+        ValueRow(stringResource(R.string.backup_restore), stringResource(R.string.backup_restore_detail)) { asksRestore = true }
+    }
+    if (asksRestore) {
+        ConfirmDialog(
+            stringResource(R.string.backup_restore_title),
+            stringResource(R.string.backup_restore_why),
+            stringResource(R.string.backup_restore_confirm),
+            onConfirm = {
+                asksRestore = false
+                // Few apps keep the type of a file, so every file can be chosen.
+                open.launch(arrayOf("*/*"))
+            },
+            onClose = { asksRestore = false },
+        )
+    }
+}
+
+@Composable
+private fun News(
+    model: SettingsViewModel,
+    onRestart: () -> Unit,
+) {
+    when (val news = model.news) {
+        null -> {}
+
+        BackupNews.Restored -> {
+            BusyDialog(stringResource(R.string.backup_restarting), onCancel = null)
+            LaunchedEffect(Unit) { onRestart() }
+        }
+
+        BackupNews.Saved -> {
+            NewsDialog(stringResource(R.string.backup_saved), stringResource(R.string.backup_saved_detail), model::newsSeen)
+        }
+
+        BackupNews.NotSaved -> {
+            NewsDialog(stringResource(R.string.import_failed), stringResource(R.string.backup_not_saved), model::newsSeen)
+        }
+
+        is BackupNews.NotRestored -> {
+            val title = stringResource(if (news.reason == null) R.string.import_no_space else R.string.import_failed)
+            val text = news.reason ?: stringResource(R.string.import_no_space_detail)
+            NewsDialog(title, "$text\n\n${stringResource(R.string.import_unchanged)}", model::newsSeen)
+        }
+    }
 }
 
 @Composable

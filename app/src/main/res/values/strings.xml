@@ -235,6 +235,21 @@
     <string name="settings_remove_title">Remove “%s”?</string>
     <string name="settings_remove_why">Your progress with its cards will be lost. This can\'t be undone.</string>
     <string name="settings_removing">Removing…</string>
+    <string name="settings_missing_media">Some sounds and pictures are missing. Add the deck\'s file again to get them back. Your progress stays.</string>
+    <string name="backup">Backup</string>
+    <string name="backup_save">Save a backup</string>
+    <string name="backup_save_detail">All decks, your progress and Kurt in one file</string>
+    <string name="backup_restore">Restore a backup</string>
+    <string name="backup_restore_detail">From a file that Ankim saved</string>
+    <string name="backup_restore_title">Restore a backup?</string>
+    <string name="backup_restore_why">Everything that is in Ankim now will be replaced by the backup: decks, progress, Kurt and settings. Then Ankim starts again.</string>
+    <string name="backup_restore_confirm">Restore</string>
+    <string name="backup_saving">Saving your backup…</string>
+    <string name="backup_restoring">Checking the backup…</string>
+    <string name="backup_restarting">Restored. Ankim starts again…</string>
+    <string name="backup_saved">Your backup is saved.</string>
+    <string name="backup_saved_detail">Keep a copy somewhere else, in case you lose your phone.</string>
+    <string name="backup_not_saved">The backup couldn\'t be saved. Is there enough space?</string>
     <string name="settings_licenses">Licenses</string>
 </resources>
 

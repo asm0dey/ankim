@@ -1,5 +1,8 @@
 package io.github.asm0dey.ankim.ui
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,6 +22,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.github.asm0dey.ankim.AppContainer
 import io.github.asm0dey.ankim.Finished
+import io.github.asm0dey.ankim.MainActivity
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.detectLanguage
@@ -115,14 +119,26 @@ fun AnkimNav(
             ImportScreen(model, onLeave = { entry.ifInFront(::home) })
         }
         composable(SETTINGS) { entry ->
-            val model = viewModel { SettingsViewModel(app.db, app.settings, app.mediaDir) }
-            SettingsScreen(model, onNotices = { entry.ifInFront { nav.navigate(NOTICES) } }, onLeave = { entry.ifInFront(::home) })
+            val context = LocalContext.current.applicationContext
+            val model = viewModel { SettingsViewModel(app.db, app.settings, app.mediaDir, app.backup, context.contentResolver) }
+            SettingsScreen(
+                model,
+                onNotices = { entry.ifInFront { nav.navigate(NOTICES) } },
+                onRestart = { restart(context) },
+                onLeave = { entry.ifInFront(::home) },
+            )
         }
         composable(NOTICES) { entry -> NoticesScreen(onLeave = { entry.ifInFront { nav.popBackStack() } }) }
     }
     LaunchedEffect(opened) {
         if (opened != null && nav.currentDestination?.route != IMPORT) nav.navigate(IMPORT) { popUpTo(HOME) }
     }
+}
+
+/** Database, settings and voice are open in many places. Only a new process has none of the old data. */
+private fun restart(context: Context) {
+    context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)))
+    Runtime.getRuntime().exit(0)
 }
 
 /** Not while screens change places, when a second tap can land on the wrong one. */

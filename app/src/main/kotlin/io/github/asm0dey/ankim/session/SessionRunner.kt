@@ -70,15 +70,15 @@ data class SessionEnd(
 /**
  * Runs one session at a time. All of its state is in the database, so that a session survives the app.
  *
- * [fsrs] is asked for each time, because tuning changes it. [canSpeak] tells whether the phone can read words of a language
- * aloud. It is asked for those without a recording.
+ * [fsrs] is asked for each time, because tuning changes it. [canSay] tells whether a word can be played or read
+ * aloud.
  */
 class SessionRunner(
     private val db: AnkimDatabase,
     private val fsrs: suspend () -> Fsrs,
     private val settings: Settings,
     private val clock: Clock,
-    private val canSpeak: (language: String?) -> Boolean,
+    private val canSay: (item: Item, language: String?) -> Boolean,
 ) {
     private val dao = db.dao()
     private val mutex = Mutex()
@@ -317,7 +317,7 @@ class SessionRunner(
                 withContext(Dispatchers.Default) {
                     // The same after a restart, and another one when the question comes back.
                     val random = Random(session.id shl 32 or plan.answers.toLong())
-                    exerciseFor(track, item, pool, session.mode, item.audio != null || canSpeak(next.language), random)
+                    exerciseFor(track, item, pool, session.mode, canSay(item, next.language), random)
                 }
             }
         shown = current.question
@@ -347,7 +347,7 @@ private data class Current(
 }
 
 /** What [Session.plan] holds. */
-private data class Plan(
+internal data class Plan(
     /** Ids of tracks in the order in which they are asked. */
     val left: List<Long>,
     val done: Int,
@@ -367,7 +367,7 @@ private data class Plan(
             .toString()
 }
 
-private fun planFrom(json: String): Plan =
+internal fun planFrom(json: String): Plan =
     JSONObject(json).run {
         val left = getJSONArray("left")
         Plan(List(left.length(), left::getLong), getInt("done"), getInt("answers"), getInt("known"))
