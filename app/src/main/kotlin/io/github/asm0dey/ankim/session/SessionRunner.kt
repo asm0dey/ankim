@@ -116,7 +116,8 @@ class SessionRunner(
                     if (left != null && left.plan.canGoOn) {
                         save(left)
                     } else {
-                        val plan = Plan(plan(now, today).map { it.id }, done = 0, answers = 0, known = 0)
+                        dao.queueUnlocked(now.toEpochMilli(), itemId = null)
+                        val plan = Plan(plan(now, today, settings::setNewItemsPaused).map { it.id }, done = 0, answers = 0, known = 0)
                         val session = Session(last?.id ?: 0, today.toEpochDay(), now.toEpochMilli(), null, mode, plan.toJson())
                         if (last == null) load(session.copy(id = dao.insertSession(session))) else save(load(session))
                     }
@@ -124,18 +125,19 @@ class SessionRunner(
             show(current)
         }
 
-    /** For all who offer Practice, or say why there is none. Starts nothing. */
+    /**
+     * For all who offer Practice, or say why there is none. Only reads, and without a transaction: that would wait for the
+     * end of an import.
+     */
     suspend fun today(): Today =
-        mutex.withLock {
-            db.withTransaction {
-                val now = clock.instant()
-                val today = studyDay(now, clock.zone)
-                val left = leftOn(today)?.let { load(it).plan }
-                when {
-                    left?.canGoOn == true || plan(now, today).isNotEmpty() -> Today.EXERCISES
-                    freshInTurns(today.plusDays(1)).isNotEmpty() -> Today.NEW_TOMORROW
-                    else -> Today.NOTHING
-                }
+        withContext(Dispatchers.Default) {
+            val now = clock.instant()
+            val today = studyDay(now, clock.zone)
+            val left = leftOn(today)?.let { load(it).plan }
+            when {
+                left?.canGoOn == true || plan(now, today).isNotEmpty() -> Today.EXERCISES
+                freshInTurns(today.plusDays(1)).isNotEmpty() -> Today.NEW_TOMORROW
+                else -> Today.NOTHING
             }
         }
 
@@ -237,12 +239,12 @@ class SessionRunner(
     private suspend fun plan(
         now: Instant,
         today: LocalDate,
+        savePaused: suspend (Boolean) -> Unit = {},
     ): List<Track> {
         val nowMs = now.toEpochMilli()
         val dayStart = today.startMs()
         val target = settings.dailyMinutes.first()
         val fsrs = fsrs()
-        dao.queueUnlocked(nowMs, itemId = null)
 
         fun List<StudyTrack>.withRecall() =
             filter { it.hasQuestion }.mapNotNull {
@@ -266,7 +268,7 @@ class SessionRunner(
             )
         val wasPaused = settings.newItemsPaused.first()
         val isPaused = pauseNewItems(wasPaused, load)
-        if (isPaused != wasPaused) settings.setNewItemsPaused(isPaused)
+        if (isPaused != wasPaused) savePaused(isPaused)
         val limit = if (isPaused) 0 else newItemLimit(load)
 
         val fresh = if (limit > load.newToday) freshInTurns(today) else emptyList()

@@ -49,6 +49,7 @@
     </plurals>
     <string name="says_no_deck">Hi, I\'m Kurt! Give me a deck, and I grow with every day you study.</string>
     <string name="says_new">Hi, I\'m Kurt! I\'m very short. Four minutes with me and I grow by a day.</string>
+    <string name="says_looking">One moment, I\'m looking through our cards.</string>
     <string name="says_grow">I\'m %s. Four minutes and I grow by a day.</string>
     <string name="says_stripe">I\'m %s. Four minutes and I earn my next stripe.</string>
     <string name="says_studied">I\'m %s. See you tomorrow!</string>

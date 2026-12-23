@@ -82,12 +82,21 @@ private const val STUDY_TRACKS = """
     WHERE Deck.enabled AND NOT Track.removed AND (Track.kind != 'GAP' OR Item.gap_sentence IS NOT NULL)
 """
 
+/** Whether the first track of a word has opened this one, which isn't queued yet. */
+private const val IS_UNLOCKED = """
+    Track.queuedAt IS NULL AND Track.startedAt IS NULL AND Track.kind IN ('RECALL', 'FIELD', 'GAP') AND EXISTS (
+        SELECT 1 FROM Track opener
+        WHERE opener.itemId = Track.itemId AND opener.kind = 'UNDERSTAND'
+        AND opener.s90 >= CASE Track.kind WHEN 'RECALL' THEN 3 ELSE 7 END
+    )
+"""
+
 /**
  * For [AnkimDao.freshTracks]. To be continued with AND. Like all that asks for today, it needs the end of the day, too: the
  * clock may have been ahead once.
  */
 private const val FRESH_TRACKS = """
-    $STUDY_TRACKS AND Track.startedAt IS NULL AND Track.queuedAt IS NOT NULL
+    $STUDY_TRACKS AND Track.startedAt IS NULL AND (Track.queuedAt IS NOT NULL OR ($IS_UNLOCKED))
     AND Track.itemId NOT IN (SELECT itemId FROM Track WHERE startedAt >= :dayStart AND startedAt < :dayEnd AND NOT imported)
 """
 
@@ -161,17 +170,7 @@ abstract class AnkimDao {
     abstract suspend fun studyTracks(ids: List<Long>): List<StudyTrack>
 
     /** Queues what the first track of a word has opened: of all items, or of one. */
-    @Query(
-        """
-        UPDATE Track SET queuedAt = :now
-        WHERE queuedAt IS NULL AND startedAt IS NULL AND kind IN ('RECALL', 'FIELD', 'GAP') AND (:itemId IS NULL OR itemId = :itemId)
-        AND EXISTS (
-            SELECT 1 FROM Track opener
-            WHERE opener.itemId = Track.itemId AND opener.kind = 'UNDERSTAND'
-            AND opener.s90 >= CASE Track.kind WHEN 'RECALL' THEN 3 ELSE 7 END
-        )
-        """,
-    )
+    @Query("UPDATE Track SET queuedAt = :now WHERE (:itemId IS NULL OR itemId = :itemId) AND $IS_UNLOCKED")
     abstract suspend fun queueUnlocked(
         now: Long,
         itemId: Long?,

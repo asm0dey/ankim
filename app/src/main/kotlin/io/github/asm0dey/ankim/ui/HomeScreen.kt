@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -50,8 +52,12 @@ import io.github.asm0dey.ankim.session.Today
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.github.asm0dey.ankim.ui.theme.ClayButton
 import io.github.asm0dey.ankim.ui.theme.clay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Clock
+import java.time.LocalDate
 
 data class Home(
     val today: KurtToday,
@@ -60,8 +66,12 @@ data class Home(
     val hasDeck: Boolean,
     /** Of a session that was left in the middle today. */
     val left: Mode?,
-    val toStudy: Today,
+    /** Null until it is known. */
+    val toStudy: Today?,
 )
+
+/** How long home waits to appear at once, with everything in its place. */
+private const val PATIENCE_MS = 300L
 
 class HomeViewModel(
     private val runner: SessionRunner,
@@ -72,12 +82,25 @@ class HomeViewModel(
     var home by mutableStateOf<Home?>(null)
         private set
 
-    suspend fun load() {
-        val today = studyDay(clock.instant(), clock.zone)
-        val kurt = dao.kurt()?.toKurt() ?: Kurt()
-        val left = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() && dao.score(it.id).answered > 0 }
-        home = Home(kurt.seenOn(today), kurt, dao.hasDeck(), left?.mode, runner.today())
-    }
+    /** The day on which [home] was read. */
+    private var day: LocalDate? = null
+
+    /**
+     * What there is to study can take a second to find out in a large deck. [isBack] when nothing but the time can have changed
+     * since the last time.
+     */
+    suspend fun load(isBack: Boolean = false) =
+        coroutineScope {
+            val today = studyDay(clock.instant(), clock.zone)
+            val toStudy = async { runner.today() }
+            val kurt = dao.kurt()?.toKurt() ?: Kurt()
+            val left = dao.lastSession()?.takeIf { it.finishedAt == null && it.day == today.toEpochDay() && dao.score(it.id).answered > 0 }
+            val known = home?.toStudy.takeIf { isBack && day == today }
+            val read = Home(kurt.seenOn(today), kurt, dao.hasDeck(), left?.mode, known)
+            if (withTimeoutOrNull(PATIENCE_MS) { toStudy.join() } == null) home = read
+            home = read.copy(toStudy = toStudy.await())
+            day = today
+        }
 
     /** What the user said on the welcome. */
     fun save(change: suspend Settings.() -> Unit) {
@@ -121,15 +144,23 @@ fun HomeScreen(
             }
         }
         if (home.hasDeck) {
-            val hasExercises = home.toStudy == Today.EXERCISES
+            // Until it is known, the buttons only keep their place.
+            val isKnown = home.toStudy != null
+            val hasExercises = !isKnown || home.toStudy == Today.EXERCISES
             val main = home.left?.takeIf { hasExercises } ?: Mode.PRACTICE
-            if (hasExercises) {
-                ClayButton(stringResource(mainLabel(home.left)), { onStudy(main) }, Modifier.fillMaxWidth(), primary = true)
-            }
-            if (main == Mode.PRACTICE) {
-                ClayButton(stringResource(R.string.home_flip), { onStudy(Mode.FLIP) }, Modifier.fillMaxWidth())
-            } else {
-                ClayButton(stringResource(R.string.home_practice_other), { onStudy(Mode.PRACTICE) }, Modifier.fillMaxWidth())
+            val study = { mode: Mode -> if (isKnown) onStudy(mode) }
+            Column(
+                if (isKnown) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (hasExercises) {
+                    ClayButton(stringResource(mainLabel(home.left)), { study(main) }, Modifier.fillMaxWidth(), primary = true)
+                }
+                if (main == Mode.PRACTICE) {
+                    ClayButton(stringResource(R.string.home_flip), { study(Mode.FLIP) }, Modifier.fillMaxWidth())
+                } else {
+                    ClayButton(stringResource(R.string.home_practice_other), { study(Mode.PRACTICE) }, Modifier.fillMaxWidth())
+                }
             }
         } else {
             ClayButton(stringResource(R.string.home_add_deck), onAddDeck, Modifier.fillMaxWidth(), primary = true)
@@ -202,6 +233,10 @@ private fun says(home: Home): String {
 
         home.today.studiedToday -> {
             stringResource(R.string.says_studied, length)
+        }
+
+        home.toStudy == null -> {
+            stringResource(R.string.says_looking)
         }
 
         // The others ask for a session.

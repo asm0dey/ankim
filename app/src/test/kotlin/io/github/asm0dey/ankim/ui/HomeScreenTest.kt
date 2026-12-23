@@ -1,6 +1,7 @@
 package io.github.asm0dey.ankim.ui
 
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,24 +10,39 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.room.withTransaction
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.asm0dey.ankim.data.Deck
+import io.github.asm0dey.ankim.data.Item
+import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.KurtRow
 import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
+import io.github.asm0dey.ankim.data.ankimDatabase
+import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.Rating
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.ImportSummary
 import io.github.asm0dey.ankim.kurt.Kurt
 import io.github.asm0dey.ankim.kurt.studyDay
+import io.github.asm0dey.ankim.session.SessionRunner
 import io.github.asm0dey.ankim.session.StudyFixture
+import io.github.asm0dey.ankim.session.Today
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -216,6 +232,78 @@ class HomeScreenTest {
         isShown("Nothing to study right now")
         compose.onNodeWithText("Continue practicing").assertDoesNotExist()
         isShown("Flip cards")
+    }
+
+    /** An import holds the database for minutes. */
+    @Test
+    fun `home doesn't wait for someone who writes`() =
+        runBlocking<Unit> {
+            val file = ankimDatabase(ApplicationProvider.getApplicationContext(), "home.db").build()
+            val deck = file.dao().insertDeck(Deck(name = "Any", enabled = true, language = null))
+            val item = Item(sourceKey = "a", deckId = deck, kind = ItemKind.PLAIN, position = 0, front = "a", back = "b")
+            val id = file.dao().insertItems(listOf(item)).single()
+            file.dao().insertTracks(listOf(Track(itemId = id, kind = TrackKind.PLAIN, queuedAt = 0)))
+            file.dao().saveKurt(KurtRow(Kurt(12, 9, 20, 2, lastDay = today.minusDays(1))))
+            val runner = SessionRunner(file, { Fsrs() }, study.settings, study.clock) { _, _ -> false }
+            val model = HomeViewModel(runner, file.dao(), study.settings, study.clock)
+            val writes = CompletableDeferred<Unit>()
+            val isDone = CompletableDeferred<Unit>()
+            val writer =
+                launch(Dispatchers.IO) {
+                    file.withTransaction {
+                        file.dao().insertDeck(Deck(name = "New", enabled = true, language = null))
+                        writes.complete(Unit)
+                        isDone.await()
+                    }
+                }
+            writes.await()
+
+            withTimeoutOrNull(10_000) { model.load() }
+            val seen = model.home
+            isDone.complete(Unit)
+            writer.join()
+            file.close()
+
+            seen?.last?.length shouldBe 12
+            seen?.toStudy shouldBe Today.EXERCISES
+        }
+
+    @Test
+    fun `Kurt is there before it is known what there is to study, and nothing is promised until then`() {
+        runBlocking {
+            study.words(study.deck("Any"), 30)
+            study.dao.saveKurt(KurtRow(Kurt(12, 9, 20, 2, lastDay = today.minusDays(1))))
+        }
+        val gate = CompletableDeferred<Unit>()
+        val slow =
+            SessionRunner(study.db, {
+                gate.await()
+                Fsrs()
+            }, study.settings, study.clock) { _, _ -> false }
+        val model = HomeViewModel(slow, study.dao, study.settings, study.clock)
+        compose.setContent {
+            LaunchedEffect(Unit) { model.load() }
+            AnkimTheme { Surface { model.home?.let { HomeScreen(it, adding, chosen::add, {}, {}) } } }
+        }
+
+        fun awaitText(text: String) =
+            compose.waitUntil("“$text” is shown", 30_000) {
+                compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        awaitText("9 days in a row")
+        isShown("One moment")
+        compose.onNodeWithText("Four minutes", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Practice", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Flip cards").assertDoesNotExist()
+
+        gate.complete(Unit)
+        awaitText("Practice, 4 min")
+        isShown("Four minutes and I grow by a day.")
+        isShown("Flip cards")
+        // The app comes back from the background: what was found today stays until there is news.
+        val seen = model.home
+        runBlocking { model.load(isBack = true) }
+        model.home shouldBe seen
     }
 
     @Test

@@ -80,16 +80,22 @@ fun AnkimNav(
         composable(HOME) { entry ->
             val model = viewModel { HomeViewModel(app.runner, app.db.dao(), app.settings, app.clock) }
 
-            suspend fun load() {
+            suspend fun load(isBack: Boolean = false) {
                 try {
-                    model.load()
+                    model.load(isBack)
                 } catch (e: SQLiteDatabaseCorruptException) {
                     // The app starts again then.
                     if (!app.damaged.needsRestart.value) throw e
                 }
             }
             // Each time that it is shown: a session, or the night, may have changed Kurt.
-            LaunchedEffect(entry) { entry.repeatOnLifecycle(Lifecycle.State.STARTED) { load() } }
+            LaunchedEffect(entry) {
+                var isBack = false
+                entry.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    load(isBack)
+                    isBack = true
+                }
+            }
             val adding by app.importJob.state.collectAsStateWithLifecycle()
             LaunchedEffect(adding is ImportState.Done) { if (adding is ImportState.Done) load() }
             val welcomeSeen by app.settings.welcomeSeen.collectAsStateWithLifecycle(null)

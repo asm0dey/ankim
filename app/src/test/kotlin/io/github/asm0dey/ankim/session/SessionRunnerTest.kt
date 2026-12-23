@@ -439,6 +439,20 @@ class SessionRunnerTest {
         }
 
     @Test
+    fun `asking what there is to study today writes nothing, but counts what a word has opened`() =
+        runBlocking<Unit> {
+            val item =
+                study.word(study.deck("A"), "a") {
+                    if (it.kind != TrackKind.UNDERSTAND) return@word it
+                    it.copy(startedAt = 1, lastReviewAt = 1, dueAt = Long.MAX_VALUE, s90 = 3f)
+                }
+            val before = dao.tracks(item.id)
+            study.runner().today() shouldBe Today.EXERCISES
+            dao.tracks(item.id) shouldBe before
+            study.runner().startOrResume(Mode.PRACTICE).total shouldBe 1
+        }
+
+    @Test
     fun `a session that only has to be finished is something to do today`() =
         runBlocking<Unit> {
             val runner = study.runner()
