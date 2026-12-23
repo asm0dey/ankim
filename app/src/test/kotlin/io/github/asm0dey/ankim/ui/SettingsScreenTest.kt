@@ -17,8 +17,8 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOff
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -104,21 +105,27 @@ class SettingsScreenTest {
                 AnkimTheme { Surface { SettingsScreen(model, { showsNotices = true }, { restarts++ }, onLeave = {}) } }
             }
         }
-        await("Settings")
+        // Everything that is read. Until then rows move, and a tap can miss.
+        await(hasText("Minutes a day") and hasText(" minutes", substring = true))
+        await(hasText("Evening reminder") and hasText(":", substring = true))
+        until { model.decks != null }
     }
 
-    private fun await(text: String) =
-        compose.waitUntil("“$text” is shown", 5_000) {
-            compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
-        }
+    private fun await(text: String) = await(hasText(text, substring = true))
+
+    private fun await(what: SemanticsMatcher) =
+        compose.waitUntil("${what.description} is shown", 5_000) { compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty() }
 
     private fun tap(text: String) {
         await(text)
         compose.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
     }
 
-    private fun choose(text: String) =
-        compose.onNode(hasText(text) and hasClickAction() and hasAnyAncestor(isDialog())).reach().performClick()
+    private fun choose(text: String) {
+        val button = hasText(text) and hasClickAction() and hasAnyAncestor(isDialog())
+        await(button)
+        compose.onNode(button).reach().performClick()
+    }
 
     /** Lets the main thread go on meanwhile, which only looking at the database wouldn't. */
     private fun until(condition: () -> Boolean) =
@@ -166,8 +173,7 @@ class SettingsScreenTest {
         }
         compose.onNode(isToggleable() and hasText("Reminders")).assertIsOn().performClick()
         study.settings.remindersOn.becomes(false)
-        compose.waitForIdle()
-        compose.onNode(isToggleable() and hasText("Reminders")).assertIsOff()
+        await(isOff() and hasText("Reminders"))
         compose.onNodeWithText("Android doesn't let Kurt send notifications.").assertDoesNotExist()
         compose.onNodeWithText("Evening reminder").assertDoesNotExist()
     }
@@ -219,8 +225,7 @@ class SettingsScreenTest {
                     .enabled
             }.not()
         }
-        compose.waitForIdle()
-        compose.onNode(isToggleable() and hasText("Course › Part 1")).assertIsOff()
+        await(isOff() and hasText("Course › Part 1"))
     }
 
     @Test
