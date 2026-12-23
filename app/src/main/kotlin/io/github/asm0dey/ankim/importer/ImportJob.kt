@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -13,9 +14,9 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import io.github.asm0dey.ankim.AnkimApp
 import io.github.asm0dey.ankim.MainActivity
 import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.AnkimDatabase
@@ -32,11 +33,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -90,7 +89,7 @@ class ImportJob(
     private val current = MutableStateFlow<ImportState>(if (plan.exists()) ImportState.Running(0f) else ImportState.Idle)
     val state: StateFlow<ImportState> = current.asStateFlow()
 
-    /** Whether a worker has taken over, which then says how it ended. */
+    /** Whether something is at work that calls [finish] when it is done. */
     private var isTaken = false
 
     /** When the app starts. WorkManager may have the work already, unless the app was killed just before it got it. */
@@ -105,7 +104,7 @@ class ImportJob(
     ) {
         synchronized(this) {
             check(current.value !is ImportState.Running) { "One import at a time" }
-            isTaken = false
+            isTaken = true
             current.value = ImportState.Running(0f)
         }
         try {
@@ -117,35 +116,45 @@ class ImportJob(
             }
         } catch (e: IOException) {
             Log.w(TAG, "The import can't start", e)
-            directory.deleteRecursively()
-            current.value = ImportState.Failed(null)
+            finish(ImportState.Failed(null))
             return
         }
-        enqueue(ExistingWorkPolicy.REPLACE)
+        finish(ImportState.Running(0f))
+        if (current.value is ImportState.Running) enqueue(ExistingWorkPolicy.REPLACE)
     }
 
     private fun enqueue(policy: ExistingWorkPolicy) {
         WorkManager.getInstance(context).enqueueUniqueWork(WORK, policy, OneTimeWorkRequestBuilder<ImportWorker>().build())
     }
 
+    /** The only way for the user to cancel. When WorkManager stops the work without it, the import goes on later. */
     fun cancel() {
-        current.update { if (it is ImportState.Running) it.copy(isCancelling = true) else it }
-        // A worker says itself when it has cleaned up. One that hasn't started yet never will.
+        synchronized(this) {
+            if (current.value !is ImportState.Running) return
+            // First of all, because without it nothing goes on, whatever happens to the app now.
+            plan.delete()
+            current.update { if (it is ImportState.Running) it.copy(isCancelling = true) else it }
+        }
+        // Whoever is at work cleans up. If nobody is, nobody will be.
         WorkManager.getInstance(context).cancelUniqueWork(WORK).result.addListener({
-            synchronized(this) {
-                if (!isTaken && current.value is ImportState.Running) {
-                    directory.deleteRecursively()
-                    current.value = ImportState.Cancelled
-                }
-            }
+            synchronized(this) { if (!isTaken && current.value is ImportState.Running) finish(ImportState.Cancelled) }
         }, Runnable::run)
     }
+
+    /** With [end], unless the user has cancelled meanwhile. [ImportState.Running] is an end when the import goes on later. */
+    private fun finish(end: ImportState) =
+        synchronized(this) {
+            val isCancelled = (current.value as? ImportState.Running)?.isCancelling == true && end !is ImportState.Done
+            val state = if (isCancelled) ImportState.Cancelled else end
+            if (state !is ImportState.Running) directory.deleteRecursively()
+            isTaken = false
+            current.value = state
+        }
 
     /** The user has seen how it ended. */
     fun seen() = current.update { if (it is ImportState.Running) it else ImportState.Idle }
 
-    /** [isGivenUp] tells after a cancellation whether that was the user, and not the system that will go on with it later. */
-    internal suspend fun run(isGivenUp: suspend () -> Boolean) {
+    internal suspend fun run() {
         synchronized(this) {
             // Nothing is left to do after a cancellation, or if it has ended since it was asked for again.
             if (current.value == ImportState.Cancelled || (current.value !is ImportState.Running && !plan.exists())) return
@@ -157,8 +166,8 @@ class ImportJob(
             try {
                 withContext(Dispatchers.IO) { ImportState.Done(import()).also { done = it } }
             } catch (_: CancellationException) {
-                // It can come too late, when everything is saved.
-                done ?: if (withContext(NonCancellable) { isGivenUp() }) ImportState.Cancelled else ImportState.Running(0f)
+                // It can come too late, when everything is saved. If the system stopped it, it starts over.
+                done ?: ImportState.Running(0f)
             } catch (_: NotEnoughSpace) {
                 ImportState.Failed(null)
             } catch (e: BadDeckFile) {
@@ -167,9 +176,7 @@ class ImportJob(
                 Log.e(TAG, "The import failed", e)
                 ImportState.Failed("Something went wrong on this phone.")
             }
-        // If the system stopped it, it starts over.
-        if (end !is ImportState.Running) directory.deleteRecursively()
-        current.value = end
+        finish(end)
     }
 
     private suspend fun import(): ImportSummary {
@@ -211,7 +218,7 @@ class ImportWorker(
                         delay(PAUSE_MS)
                     }
                 }
-            job.run(::isGivenUp)
+            job.run()
             notifying.cancel()
             Result.success()
         }
@@ -235,27 +242,27 @@ class ImportWorker(
             NotificationChannel(CHANNEL, context.getString(R.string.import_channel), NotificationManager.IMPORTANCE_LOW),
         )
         val open = Intent(context, MainActivity::class.java)
-        val cancel = WorkManager.getInstance(context).createCancelPendingIntent(id)
+        val cancel = Intent(context, ImportCancelReceiver::class.java)
+        val cancelling = PendingIntent.getBroadcast(context, 0, cancel, PendingIntent.FLAG_IMMUTABLE)
         return Notification
             .Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(context.getString(if (state.isCancelling) R.string.import_cancelling else R.string.import_adding))
             .setProgress(100, (state.progress * 100).roundToInt(), false)
             .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
-            .addAction(Notification.Action.Builder(null, context.getString(R.string.cancel), cancel).build())
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.cancel), cancelling).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
     }
+}
 
-    /** WorkManager writes this down a moment after it has stopped the work. */
-    private suspend fun isGivenUp(): Boolean {
-        val info =
-            withTimeoutOrNull(10_000) {
-                WorkManager.getInstance(applicationContext).getWorkInfoByIdFlow(id).first { it?.state != WorkInfo.State.RUNNING }
-            }
-        return info == null || info.state == WorkInfo.State.CANCELLED
-    }
+/** The button in the notification. */
+class ImportCancelReceiver : BroadcastReceiver() {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) = (context.applicationContext as AnkimApp).container.importJob.cancel()
 }
 
 private fun ImportPlan.toJson(): String =

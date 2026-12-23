@@ -3,6 +3,7 @@ package io.github.asm0dey.ankim.data
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RoomWarnings
 import androidx.room.Transaction
@@ -363,8 +364,12 @@ abstract class AnkimDao {
     @Query("SELECT * FROM NoteMapping")
     abstract suspend fun mappings(): List<NoteMapping>
 
-    @Query("DELETE FROM NoteMapping")
-    abstract suspend fun deleteMappings()
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun saveDeckTypes(types: List<DeckType>)
+
+    /** The note types that cards here were made from. */
+    @Query("SELECT DISTINCT noteTypeKey FROM DeckType")
+    abstract suspend fun typesInUse(): List<String>
 
     @Query("SELECT id, sourceKey FROM Item")
     abstract suspend fun itemKeys(): List<ItemKey>

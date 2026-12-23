@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
@@ -55,6 +56,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -116,12 +119,15 @@ class SettingsViewModel(
 
     fun saveBackup(target: Uri) =
         work(R.string.backup_saving) {
+            // The picker makes an empty file, unless the user chose one that is there.
+            val isNew = withContext(Dispatchers.IO) { size(target) == 0L }
+            var isTouched = false
             var isSaved = false
             try {
-                withContext(Dispatchers.IO) {
-                    // It can be an old file that was longer.
-                    val out = files.openOutputStream(target, "wt") ?: throw IOException("The other app gives no file")
-                    out.use { backup.save(it) }
+                backup.save {
+                    isTouched = true
+                    // The old file can be longer.
+                    files.openOutputStream(target, "wt") ?: throw IOException("The other app gives no file")
                 }
                 isSaved = true
                 news = BackupNews.Saved
@@ -130,20 +136,34 @@ class SettingsViewModel(
             } catch (e: Exception) {
                 // The other app can throw anything.
                 Log.w("Settings", "The backup can't be saved", e)
-                news = BackupNews.NotSaved
             } finally {
-                // Half a backup is worse than none.
-                if (!isSaved) withContext(NonCancellable + Dispatchers.IO) { delete(target) }
+                if (!isSaved) {
+                    val isGone = isNew && withContext(NonCancellable + Dispatchers.IO) { delete(target) }
+                    val isHalf = isTouched && !isGone
+                    // Someone who cancels knows that there is no backup, but not that an older one is gone.
+                    if (isHalf || currentCoroutineContext().isActive) news = BackupNews.NotSaved(isHalf)
+                }
             }
         }
 
-    private fun delete(target: Uri) {
+    /** Null if the other app doesn't know. */
+    private fun size(file: Uri): Long? =
+        try {
+            files.query(file, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+            }
+        } catch (e: Exception) {
+            Log.w("Settings", "The size of the file isn't known", e)
+            null
+        }
+
+    private fun delete(target: Uri): Boolean =
         try {
             DocumentsContract.deleteDocument(files, target)
         } catch (e: Exception) {
             Log.w("Settings", "The incomplete backup stays", e)
+            false
         }
-    }
 
     // It is closed below. Lint doesn't see that, because it is opened on another thread.
     @SuppressLint("Recycle")
@@ -195,7 +215,10 @@ class SettingsViewModel(
 sealed interface BackupNews {
     data object Saved : BackupNews
 
-    data object NotSaved : BackupNews
+    /** [isHalf] when the chosen file has lost what was in it. */
+    data class NotSaved(
+        val isHalf: Boolean,
+    ) : BackupNews
 
     /** The app has to start again. */
     data object Restored : BackupNews
@@ -354,8 +377,14 @@ private fun News(
             NewsDialog(stringResource(R.string.backup_saved), stringResource(R.string.backup_saved_detail), model::newsSeen)
         }
 
-        BackupNews.NotSaved -> {
-            NewsDialog(stringResource(R.string.import_failed), stringResource(R.string.backup_not_saved), model::newsSeen)
+        is BackupNews.NotSaved -> {
+            val text =
+                if (news.isHalf) {
+                    stringResource(R.string.backup_half_saved)
+                } else {
+                    "${stringResource(R.string.backup_not_saved)}\n\n${stringResource(R.string.import_unchanged)}"
+                }
+            NewsDialog(stringResource(R.string.import_failed), text, model::newsSeen)
         }
 
         is BackupNews.NotRestored -> {

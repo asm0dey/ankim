@@ -95,6 +95,10 @@
         </activity>
 
         <!-- The import. WorkManager brings the service, Android 14 wants its type. -->
+        <receiver
+            android:name=".importer.ImportCancelReceiver"
+            android:exported="false" />
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

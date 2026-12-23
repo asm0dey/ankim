@@ -187,7 +187,7 @@ class BackupTest {
         return app
     }
 
-    private fun App.saved() = ByteArrayOutputStream().also { runBlocking { backup.save(it) } }.toByteArray()
+    private fun App.saved() = ByteArrayOutputStream().also { runBlocking { backup.save { it } } }.toByteArray()
 
     private fun App.restore(file: ByteArray) = runBlocking { backup.restore(ByteArrayInputStream(file)) }
 
@@ -387,6 +387,22 @@ class BackupTest {
     }
 
     @Test
+    fun `a backup from an older version is brought up to date`() {
+        val old = phone("old").study("Rivers")
+        val file =
+            old.saved().withDatabase {
+                // All that the second version has added.
+                it.execSQL("DROP TABLE DeckType")
+                it.version = 1
+            }
+        val new = phone("new")
+        new.start().restore(file)
+        val restored = new.start()
+        restored.content() shouldBe old.content()
+        runBlocking { restored.db.dao().typesInUse() } shouldBe listOf("1")
+    }
+
+    @Test
     fun `a full phone keeps what it has`() {
         val file = phone("old").study("Rivers").saved()
         val new = phone("new")
@@ -470,7 +486,7 @@ class BackupTest {
         runBlocking {
             val saving =
                 importing.withLock {
-                    async(Dispatchers.IO) { app.backup.save(out) }.also { delay(300) }.also {
+                    async(Dispatchers.IO) { app.backup.save { out } }.also { delay(300) }.also {
                         out.size() shouldBe
                             0
                     }

@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -39,10 +40,14 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.WorkManagerTestInitHelper
+import io.github.asm0dey.ankim.AnkimApp
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.fsrs.Fsrs
+import io.github.asm0dey.ankim.importer.DeckChoice
 import io.github.asm0dey.ankim.importer.DeckFiles
+import io.github.asm0dey.ankim.importer.ImportCancelReceiver
 import io.github.asm0dey.ankim.importer.ImportJob
+import io.github.asm0dey.ankim.importer.ImportPlan
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.ImportWorker
 import io.github.asm0dey.ankim.importer.InventedNote
@@ -57,6 +62,11 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import org.junit.Before
@@ -353,33 +363,74 @@ class ImportScreenTest {
         items() shouldBe before
     }
 
-    @Test
-    fun `a wrong import can be undone by removing the deck`() {
-        importGerman()
+    private fun remove(name: String) =
         runBlocking {
-            removeDeck(
-                study.db,
-                mediaDir,
-                study.dao
-                    .decks()
-                    .single()
-                    .id,
-            )
+            val deck = study.dao.decks().single { it.name == name }
+            removeDeck(study.db, mediaDir, deck.id)
         }
-        open(deck(germanNotes(1)))
+
+    @Test
+    fun `a wrong import can be corrected after removing the deck, starting from what was chosen`() {
+        runBlocking { study.deck("Other") }
+        open(deck(germanNotes(1, german + moreGerman + nonsense)))
+        tap("Next")
+        tap("Next")
+        scrollAndTap("Swap")
+        compose.onNode(hasText("Plural") and hasText("for example, Gärten")).performScrollTo().performClick()
+        tap("Add")
+        await("46 added")
+        tap("Back to Kurt")
+        remove("Wörter")
+
+        open(deck(germanNotes(1, german + moreGerman + nonsense)))
         tap("Next")
         tap("Next")
         await("What is on these cards?")
         compose.onNodeWithText("These aren't words").assertExists()
+        compose.onNode(hasText("Word") and hasText("Bedeutung")).assertExists()
+        compose.onNode(hasText("Plural") and hasText("for example, Gärten")).performScrollTo().assertIsOff()
+        compose.onNode(hasText("Artikel") and hasText("der, die, das", substring = true)).assertIsOn()
+        scrollAndTap("Swap")
+        tap("Add")
+        await("46 added")
+        items().first().back shouldBe "garden"
+    }
+
+    @Test
+    fun `removing another deck changes nothing about cards that stay`() {
+        runBlocking { study.deck("Other") }
+        open(deck(germanNotes(1)))
+        tap("Next")
+        tap("Next")
+        scrollAndTap("Swap")
+        compose.onNode(hasText("Plural") and hasText("for example, Gärten")).performScrollTo().performClick()
+        tap("Add")
+        await("8 added")
+        tap("Back to Kurt")
+        val before = items()
+        remove("Other")
+
+        // The file has none of the notes that are here, but notes of the same type.
+        open(deck(germanNotes(1, moreGerman), 1L to "Mehr Wörter"))
+        tap("Next")
+        await("What language does this deck teach?")
+        tap("Add")
+        await("8 added")
+        tap("Back to Kurt")
+        open(deck(germanNotes(1)))
+        tap("Next")
+        await("What language does this deck teach?")
+        tap("Add")
+        await("0 added")
+        items().take(8) shouldBe before
+        items() shouldHaveSize 16
     }
 
     @Test
     fun `cards that are there already can't change between words and other cards`() {
         importGerman()
-        runBlocking {
-            val other = study.deck("Other")
-            removeDeck(study.db, mediaDir, other)
-        }
+        // Whatever is remembered about the type, the cards count.
+        runBlocking { study.dao.saveMappings(study.dao.mappings().map { it.copy(isWords = false) }) }
         open(deck(germanNotes(1)))
         tap("Next")
         tap("Next")
@@ -493,6 +544,87 @@ class ImportScreenTest {
         wasKilled()
         compose.waitUntil(timeoutMillis = 10_000) { job.state.value is ImportState.Done }
         items() shouldHaveSize 1
+    }
+
+    /** As after a start of the app, with an import that isn't done. */
+    private fun leftJob(): ImportJob {
+        val directory = File(context.cacheDir, "import/job").apply { mkdirs() }
+        File(directory, "deck").writeText("Q: What is a gap?\nA: a hole")
+        File(directory, "plan").writeText("""{"decks":[{"name":"Rules","ids":[]}],"mappings":[]}""")
+        return ImportJob(context, study.db, { Fsrs() }, mediaDir)
+    }
+
+    private fun ImportJob.isOverForGood() {
+        compose.waitUntil(timeoutMillis = 5_000) { state.value == ImportState.Cancelled }
+        leftFiles().shouldBeEmpty()
+        job = ImportJob(context, study.db, { Fsrs() }, mediaDir).also { it.resume() }
+        job.state.value shouldBe ImportState.Idle
+        items().shouldBeEmpty()
+    }
+
+    @Test
+    fun `an import that Android has stopped can be cancelled`() {
+        val job = leftJob()
+        runBlocking {
+            importing.withLock {
+                val worker = launch(Dispatchers.IO) { job.run() }
+                delay(200)
+                worker.cancelAndJoin()
+            }
+        }
+        job.state.value shouldBe ImportState.Running(0f)
+        job.cancel()
+        job.isOverForGood()
+    }
+
+    @Test
+    fun `an import can be cancelled while Android stops it`() {
+        val job = leftJob()
+        runBlocking {
+            importing.withLock {
+                val worker = launch(Dispatchers.IO) { job.run() }
+                delay(200)
+                job.cancel()
+                worker.cancelAndJoin()
+            }
+        }
+        job.isOverForGood()
+    }
+
+    @Test
+    fun `an app that is killed right after a cancel doesn't import later`() {
+        val job = leftJob()
+        runBlocking {
+            importing.withLock {
+                val worker = launch(Dispatchers.IO) { job.run() }
+                delay(200)
+                job.cancel()
+                // What the next start would find, before the worker has cleaned up.
+                ImportJob(context, study.db, { Fsrs() }, mediaDir).state.value shouldBe ImportState.Idle
+                worker.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun `an import can be cancelled while its file is moved`() {
+        val plan = ImportPlan(listOf(DeckChoice("Rules", emptySet(), null)), emptyList())
+        val file = temp.newFile().apply { writeText("Q: What is a gap?\nA: a hole") }
+        runBlocking {
+            val starting = launch(start = CoroutineStart.UNDISPATCHED) { job.start(file, plan) }
+            job.cancel()
+            starting.join()
+        }
+        job.isOverForGood()
+    }
+
+    @Test
+    fun `the notification cancels like the screen`() {
+        val old = leftJob()
+        old.state.value shouldBe ImportState.Running(0f)
+        val app = context as AnkimApp
+        ImportCancelReceiver().onReceive(context, Intent())
+        app.container.importJob.isOverForGood()
     }
 
     @Test

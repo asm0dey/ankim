@@ -249,6 +249,7 @@
     <string name="backup_restarting">Restored. Ankim starts again…</string>
     <string name="backup_saved">Your backup is saved.</string>
     <string name="backup_saved_detail">Keep a copy somewhere else, in case you lose your phone.</string>
+    <string name="backup_half_saved">The file you chose is incomplete now and can\'t be restored. If it had an older backup, that is lost. Save the backup again, best to another file.</string>
     <string name="backup_not_saved">The backup couldn\'t be saved. Is there enough space?</string>
     <string name="settings_licenses">Licenses</string>
 </resources>

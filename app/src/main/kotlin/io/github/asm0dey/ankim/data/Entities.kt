@@ -62,6 +62,16 @@ data class NoteMapping(
     val imageField: String?,
 )
 
+/** That a deck has cards made from notes of a type. As long as it does, the type's [NoteMapping] must stay as it is. */
+@Entity(
+    primaryKeys = ["deckId", "noteTypeKey"],
+    foreignKeys = [ForeignKey(entity = Deck::class, parentColumns = ["id"], childColumns = ["deckId"], onDelete = ForeignKey.CASCADE)],
+)
+data class DeckType(
+    val deckId: Long,
+    val noteTypeKey: String,
+)
+
 /** A sentence with a missing form. */
 data class Gap(
     /** Has [io.github.asm0dey.ankim.importer.GAP] where [answer] belongs. */

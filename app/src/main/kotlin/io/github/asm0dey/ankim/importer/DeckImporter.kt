@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteFullException
 import androidx.room.withTransaction
 import io.github.asm0dey.ankim.data.AnkimDatabase
 import io.github.asm0dey.ankim.data.Deck
+import io.github.asm0dey.ankim.data.DeckType
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.data.MergedNote
@@ -105,7 +106,13 @@ class DeckImporter(
             pkg.notes(places.keys, check).map { note ->
                 val mapping = mappingOf[note.noteTypeId.toString()]
                 val place = places.getValue(note.cards.first().deckId)
-                if (mapping == null) emptyList() else mapNote(note, types.getValue(note.noteTypeId), mapping).map { Draft(it, place) }
+                if (mapping ==
+                    null
+                ) {
+                    emptyList()
+                } else {
+                    mapNote(note, types.getValue(note.noteTypeId), mapping).map { Draft(it, place, mapping.noteTypeKey) }
+                }
             }
         }
     }
@@ -122,7 +129,7 @@ class DeckImporter(
         val place = Place(0, 0)
         val notes =
             withContext(Dispatchers.Default) {
-                parseMarkdownCards(text).map { listOf(Draft(it, place)) } + List(skippedMarkdownEntries(text)) { emptyList() }
+                parseMarkdownCards(text).map { listOf(Draft(it, place, null)) } + List(skippedMarkdownEntries(text)) { emptyList() }
             }
         return run(null, listOf(DeckChoice(name, emptySet(), language)), emptyList(), notes.size, {}) { notes.asSequence() }
     }
@@ -159,18 +166,13 @@ class DeckImporter(
 
 /**
  * Takes a deck away for good, with its progress and the media that no other deck uses. Waits for a running import.
- *
- * What was chosen for note types goes, too, or a deck that was imported with wrong choices could never get right ones.
  */
 suspend fun removeDeck(
     db: AnkimDatabase,
     mediaDir: File,
     id: Long,
 ) = importing.withLock {
-    db.withTransaction {
-        db.dao().deleteDeck(id)
-        db.dao().deleteMappings()
-    }
+    db.dao().deleteDeck(id)
     withContext(Dispatchers.IO) { deleteUnusedMedia(mediaDir, db.dao().usedMedia()) }
 }
 
@@ -183,6 +185,8 @@ private data class Place(
 private class Draft(
     val item: DraftItem,
     val place: Place,
+    /** The key of its note type, if it has one. */
+    val type: String?,
 )
 
 /** What is remembered of a [Draft] while the file is read again. */
@@ -191,6 +195,7 @@ private class Entry(
     val place: Place,
     /** The [textHash] of a word, null for anything else. */
     val text: String?,
+    val type: String?,
 )
 
 /** The drafts that make up one item, as numbers of entries, the one that leads first. */
@@ -273,7 +278,7 @@ private class ImportRun(
             for (draft in drafts) {
                 val item = draft.item
                 val isWord = item.kind == ItemKind.WORD
-                entries += Entry(item.sourceKey, draft.place, if (isWord) textHash(item.front, item.back) else null)
+                entries += Entry(item.sourceKey, draft.place, if (isWord) textHash(item.front, item.back) else null, draft.type)
                 if (isWord) {
                     gaps[draft.place.deck].learn(item)
                     alphabets.getOrPut(draft.place, ::Alphabet).add(item)
@@ -514,6 +519,7 @@ private class ImportRun(
         val newTracks = mutableListOf<Track>()
         val changedTracks = mutableListOf<Track>()
         val mergedNotes = mutableListOf<MergedNote>()
+        val types = HashSet<DeckType>()
         for ((ready, item) in batch.zip(items)) {
             val isNew = item.id == 0L
             val id = if (isNew) newIds.next() else item.id
@@ -526,6 +532,7 @@ private class ImportRun(
             val changed = seeded - oldTracks.toSet()
             changedTracks += changed
             for (entry in ready.group.entries.map(entries::get)) {
+                if (entry.type != null) types += DeckType(item.deckId, entry.type)
                 if (entry.key == item.sourceKey || entry.text == null) continue
                 mergedNotes += MergedNote(entry.key, id, entry.text).takeIf { it != merged[entry.key] } ?: continue
             }
@@ -537,6 +544,7 @@ private class ImportRun(
         dao.insertTracks(newTracks)
         dao.updateTracks(changedTracks)
         dao.saveMergedNotes(mergedNotes.distinctBy { it.sourceKey })
+        dao.saveDeckTypes(types.toList())
     }
 
     /** With what [old] has and the deck file or the chosen part of it only lacks. */

@@ -18,6 +18,8 @@ private const val MAX_TYPES = 100
 class TypeQuestion(
     val type: AnkiNoteType,
     val guess: NoteMapping,
+    /** What the user said about this type before, if that still can be. */
+    val saved: NoteMapping?,
     val samples: List<AnkiNote>,
     /**
      * Whether its cards are practised as words, if that can't be changed any more: they are in the app already, and would all
@@ -87,7 +89,24 @@ suspend fun survey(
         val known = mutableListOf<NoteMapping>()
         val questions = mutableListOf<TypeQuestion>()
         val languages = HashMap<Long, String?>()
-        val open = found.keys.filter { id -> saved["$id"]?.fits(types.getValue(id)) != true }
+        val used = dao.typesInUse().toSet()
+
+        // Words that also have cards of other kinds are words.
+        fun Found.isWords(id: Long) =
+            when {
+                hasWords -> true
+                hasCards -> false
+                "$id" in used -> saved["$id"]?.isWords
+                else -> null
+            }
+
+        // Cards that are here must stay what they are. Without any, an earlier choice may have been a mistake.
+        val open =
+            found
+                .filter { (id, facts) ->
+                    val isWords = facts.isWords(id)
+                    isWords == null || saved["$id"]?.let { it.isWords == isWords && it.fits(types.getValue(id)) } != true
+                }.keys
         passes += open.size
         for ((id, facts) in found) {
             val type = types.getValue(id)
@@ -109,23 +128,16 @@ suspend fun survey(
                         }
                     },
                 )
-            val wordLanguage = detect(some.texts(type, guess.wordField))
+            val earlier = old?.takeIf { it.fits(type) }
+            val wordLanguage = detect(some.texts(type, (earlier ?: guess).wordField))
             languages[id] = wordLanguage
             if (type.isCloze) {
                 known += guess
                 continue
             }
-            // Words that also have cards of other kinds are words.
-            val fixed =
-                if (facts.hasWords) {
-                    true
-                } else if (facts.hasCards) {
-                    false
-                } else {
-                    null
-                }
             val meaningLanguage = guess.meaningField?.let { detect(some.texts(type, it)) }
-            questions += TypeQuestion(type, guess, facts.samples, fixed, wordLanguage, meaningLanguage, facts.decks.keys)
+            questions +=
+                TypeQuestion(type, guess, earlier, facts.samples, facts.isWords(id), wordLanguage, meaningLanguage, facts.decks.keys)
         }
         val old = dao.decks().associateBy { it.name }
         Survey(

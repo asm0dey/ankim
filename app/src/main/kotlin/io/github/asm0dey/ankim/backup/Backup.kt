@@ -43,6 +43,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -83,8 +84,11 @@ class Backup(
     private val db: AnkimDatabase,
     private val mediaDir: File,
 ) {
-    /** Throws an [IOException] when [out] or the phone is full. Doesn't close [out]. */
-    suspend fun save(out: OutputStream) =
+    /**
+     * Makes and checks the whole backup before it calls [open], so that nothing happens to an older file there if that fails.
+     * Throws an [IOException] when the other side or the phone is full.
+     */
+    suspend fun save(open: () -> OutputStream) =
         importing.withLock {
             withContext(Dispatchers.IO) {
                 val caller = currentCoroutineContext()
@@ -98,7 +102,10 @@ class Backup(
                             .usedMedia()
                             .map { File(mediaDir, it) }
                             .filter(File::exists)
-                    val zip = ZipOutputStream(out)
+                    // Answers can't be saved on a phone that is full.
+                    if (media.sumOf { it.length() } + database.length() > free()) throw NotEnoughSpace()
+                    val backup = File(directory, "backup")
+                    val zip = ZipOutputStream(backup.outputStream().buffered())
 
                     fun put(
                         name: String,
@@ -117,8 +124,12 @@ class Backup(
                     // Sounds and pictures are packed already.
                     zip.setLevel(0)
                     for (file in media) put("$MEDIA/${file.name}", file)
-                    zip.finish()
-                    out.flush()
+                    zip.close()
+                    // Compares the checksums of all entries.
+                    ZipFile(backup).use { file ->
+                        for (entry in file.entries()) file.getInputStream(entry).use { it.copyChecked(Nowhere) { caller.ensureActive() } }
+                    }
+                    open().use { out -> backup.inputStream().use { it.copyChecked(out) { caller.ensureActive() } } }
                 } finally {
                     directory.deleteRecursively()
                 }
@@ -134,8 +145,12 @@ class Backup(
             source.copyTo(copy)
             if (log.exists()) log.copyTo(File("${copy.path}-wal"))
         }
-        // A checkpoint of the copy: now all is in one file.
-        openQuietly(copy).use { it.rawQuery("PRAGMA journal_mode = DELETE", null).use { cursor -> cursor.moveToFirst() } }
+        openQuietly(copy).use {
+            // A checkpoint of the copy: now all is in one file.
+            it.rawQuery("PRAGMA journal_mode = DELETE", null).use { cursor -> cursor.moveToFirst() }
+            // What couldn't be restored must not replace an older backup.
+            checkTables(it)
+        }
     }
 
     /**
@@ -243,6 +258,16 @@ class Backup(
         for (ending in listOf("-journal", "-wal", "-shm")) File("${database.path}$ending").delete()
         checkSettings(File(directory, SETTINGS_FILE))
     }
+}
+
+private object Nowhere : OutputStream() {
+    override fun write(byte: Int) = Unit
+
+    override fun write(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ) = Unit
 }
 
 /** Without the default handler for corrupt files, which deletes them. */

@@ -224,7 +224,7 @@ class ImportViewModel(
         proposed =
             answers.map { (question) ->
                 val language = question.decks.mapTo(HashSet()) { languages[it] }.singleOrNull()
-                question.firstAnswer().let { if (question.isTurned(language)) it.swapped() else it }
+                question.firstAnswer().let { if (question.saved == null && question.isTurned(language)) it.swapped() else it }
             }
         // The user may come here a second time. What they have changed stays.
         answers = answers.mapIndexed { at, answer -> if (answer == old[at]) proposed[at] else answer }
@@ -341,7 +341,12 @@ class ImportViewModel(
 }
 
 private fun TypeQuestion.firstAnswer(): CardsAnswer {
-    val answer = CardsAnswer(this, guess.isWords, guess.wordField, guess.meaningField)
-    val isWords = (fixed ?: guess.isWords) && answer.canBeWords
+    var answer = CardsAnswer(this, guess.isWords, guess.wordField, guess.meaningField)
+    if (saved != null && saved.wordField in type.fields && saved.meaningField in type.fields) {
+        answer = answer.copy(word = saved.wordField, meaning = saved.meaningField)
+        val on = saved.extraFields.map { it.name }.toSet()
+        answer = answer.copy(off = answer.sides.extraFields.mapTo(HashSet()) { it.name } - on)
+    }
+    val isWords = (fixed ?: (saved ?: guess).isWords) && answer.canBeWords
     return if (isWords) answer.asWords(true) else answer.copy(isWords = false)
 }

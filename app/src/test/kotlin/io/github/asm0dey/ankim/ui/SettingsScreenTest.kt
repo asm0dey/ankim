@@ -2,8 +2,13 @@ package io.github.asm0dey.ankim.ui
 
 import android.app.Application
 import android.app.NotificationManager
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
+import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
 import android.provider.Settings.EXTRA_APP_PACKAGE
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -32,6 +37,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.backup.Backup
 import io.github.asm0dey.ankim.data.ankimDatabase
+import io.github.asm0dey.ankim.importer.importing
 import io.github.asm0dey.ankim.session.StudyFixture
 import io.github.asm0dey.ankim.ui.theme.AnkimTheme
 import io.kotest.matchers.collections.shouldContainExactly
@@ -40,15 +46,19 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.time.LocalTime
 
 @RunWith(AndroidJUnit4::class)
@@ -223,7 +233,7 @@ class SettingsScreenTest {
         shadowOf(app.contentResolver).registerInputStream(file, File("../NOTICE").inputStream())
         show()
         tap("Restore a backup")
-        compose.onNodeWithText("Everything that is in Ankim now will be replaced", substring = true).assertIsDisplayed()
+        await("Everything that is in Ankim now will be replaced")
         choose("Cancel")
         tap("Restore a backup")
         choose("Restore")
@@ -237,7 +247,7 @@ class SettingsScreenTest {
     fun `the app starts again after a restore`() {
         val db = ankimDatabase(app, "ankim.db").build()
         val saved = ByteArrayOutputStream()
-        runBlocking { Backup(app, db, temp.root).save(saved) }
+        runBlocking { Backup(app, db, temp.root).save { saved } }
         db.close()
         shadowOf(app.contentResolver).registerInputStream(file, saved.toByteArray().inputStream())
         show()
@@ -259,14 +269,123 @@ class SettingsScreenTest {
         db.close()
     }
 
+    /** Another app's file, that can be there already. */
+    private class Documents : ContentProvider() {
+        override fun onCreate() = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ) = MatrixCursor(arrayOf(OpenableColumns.SIZE)).apply { addRow(arrayOf<Any?>(document.length())) }
+
+        override fun call(
+            method: String,
+            arg: String?,
+            extras: Bundle?,
+        ): Bundle? {
+            if (method == "android:deleteDocument") document.delete()
+            return null
+        }
+
+        override fun getType(uri: Uri): String? = null
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri? = null
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ) = 0
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ) = 0
+    }
+
+    private fun document(
+        content: String,
+        open: () -> OutputStream = { document.outputStream() },
+    ) {
+        document = temp.newFile().apply { writeText(content) }
+        Robolectric.buildContentProvider(Documents::class.java).create("files")
+        shadowOf(app.contentResolver).registerOutputStreamSupplier(file, open)
+    }
+
+    /** The study's own database is only in memory, so its file can't be copied. */
     @Test
-    fun `saving says how it went`() {
-        shadowOf(app.contentResolver).registerOutputStreamSupplier(file) { throw IOException("The other app is out of order") }
+    fun `a backup that can't be made leaves an older one alone`() {
+        document("an older backup")
         show()
         tap("Save a backup")
         await("The backup couldn't be saved. Is there enough space?")
+        await("Nothing was changed.")
         choose("Close")
+        document.readText() shouldBe "an older backup"
     }
+
+    @Test
+    fun `a new file goes when there is no backup for it`() {
+        document("")
+        show()
+        tap("Save a backup")
+        await("The backup couldn't be saved.")
+        document.exists() shouldBe false
+    }
+
+    private fun withRealDatabase(test: () -> Unit) {
+        val db = ankimDatabase(app, "ankim.db").build()
+        backup = Backup(app, db, temp.root)
+        runBlocking { db.dao().decks() }
+        test()
+        db.close()
+    }
+
+    @Test
+    fun `a cancelled save leaves an older backup alone`() =
+        withRealDatabase {
+            document("an older backup")
+            show()
+            runBlocking {
+                importing.withLock {
+                    tap("Save a backup")
+                    await("Saving your backup…")
+                    choose("Cancel")
+                    until { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+                }
+            }
+            document.readText() shouldBe "an older backup"
+        }
+
+    @Test
+    fun `an older file that is only half overwritten isn't deleted, and the user knows`() =
+        withRealDatabase {
+            document("an older backup") {
+                object : FilterOutputStream(document.outputStream()) {
+                    override fun write(
+                        bytes: ByteArray,
+                        offset: Int,
+                        length: Int,
+                    ) {
+                        out.write(bytes, offset, 10)
+                        throw IOException("The other app is full")
+                    }
+                }
+            }
+            show()
+            tap("Save a backup")
+            await("The file you chose is incomplete now and can't be restored.")
+            compose.onNodeWithText("Nothing was changed.", substring = true).assertDoesNotExist()
+            document.length() shouldBe 10
+        }
 
     @Test
     fun `missing sounds and pictures are pointed out`() {
@@ -286,3 +405,5 @@ class SettingsScreenTest {
             .use { it.readText() } shouldBe File("../NOTICE").readText()
     }
 }
+
+private lateinit var document: File
