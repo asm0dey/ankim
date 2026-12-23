@@ -15,10 +15,13 @@ import io.github.asm0dey.ankim.fsrs.DatedReview
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.PastReview
 import io.github.asm0dey.ankim.fsrs.Rating
+import io.github.asm0dey.ankim.fsrs.Scheduled
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.floats.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -246,4 +249,49 @@ class TunerTest {
             known shouldHaveSize 200
             known.map { it.dueAt!! / DAY }.toSet().size shouldBeGreaterThan 5
         }
+
+    /** How many days after its last answer it comes back. */
+    private fun Track.days() = (dueAt!! - lastReviewAt!!) / DAY.toDouble()
+
+    @Test
+    fun `tuning leaves the due dates of known words alone, and a word known after it comes back in two months, too`() =
+        runBlocking<Unit> {
+            study.words(study.deck("Known"), 150)
+            val runner = study.runner()
+            runner.startOrResume(Mode.PRACTICE)
+            repeat(20) { runner.know() }
+            answers()
+
+            suspend fun known() = dao.tunableTracks().filter { dao.reviews(it.id).last().rating == Rating.EASY }
+            val before = known().associate { it.id to it.dueAt }
+            before.size shouldBe 40
+
+            tuner().run()
+
+            // The new parameters alone would bring them back much sooner.
+            Fsrs(parameters().toFloatArray()).next(null, 0f, Rating.EASY).intervalDays shouldBeLessThan 30f
+            known().associate { it.id to it.dueAt } shouldBe before
+
+            repeat(10) { runner.know() }
+            val after = known()
+            after shouldHaveSize 60
+            for (track in after) track.days() shouldBe (54.0 plusOrMinus 11.0)
+        }
+
+    @Test
+    fun `a word that is known again never comes back sooner than the first time`() {
+        val memory = Fsrs().next(null, 0f, Rating.EASY).memory
+
+        fun Track.known(
+            days: Float,
+            isAgain: Boolean,
+        ) = after(Scheduled(memory, days, days), 0, Rating.EASY, isAgain)
+        for (id in 1L..20L) {
+            val track = Track(id = id, kind = TrackKind.UNDERSTAND)
+            val first = track.known(6f, isAgain = false)
+            track.known(500f, isAgain = false).dueAt shouldBe first.dueAt
+            first.known(6f, isAgain = true).dueAt shouldBe first.dueAt
+            first.known(108f, isAgain = true).days() shouldBe (2 * first.days() plusOrMinus 0.001)
+        }
+    }
 }

@@ -15,6 +15,7 @@ import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.fsrs.DatedReview
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.fsrs.PastReview
+import io.github.asm0dey.ankim.fsrs.Rating
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -74,7 +75,8 @@ class Tuner(
                     check(result.s90.isFinite() && result.intervalDays.isFinite() && result.memory.stability.isFinite()) {
                         "The parameters give no usable memory"
                     }
-                    track.after(result, history.last().at, history.last().rating)
+                    val last = history.last()
+                    track.after(result, last.at, last.rating, wasKnown = history.dropLast(1).any { it.rating == Rating.EASY })
                 }
             dao.updateTracks(tracks)
             settings.setFsrsParameters(parameters)

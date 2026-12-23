@@ -41,6 +41,9 @@ private const val AVERAGE_DAYS = 14
 private const val PLANNED_DAYS = 14
 private const val STARTED_DAYS = 7
 
+/** What "I know this" gives, whatever the parameters are: an item that was never studied says nothing about the user's memory. */
+private const val KNOWN_DAYS = 54.0
+
 /** By how much the due dates of known items differ, either way: a hundred of them shouldn't come back on one day. */
 private const val SPREAD = 0.2
 
@@ -411,17 +414,27 @@ fun daysBetween(
 
 private fun Track.elapsedDays(now: Long) = lastReviewAt?.let { daysBetween(it, now) } ?: 0f
 
-/** The track after a review at [at] with this [rating] and result. */
+/**
+ * The track after a review at [at] with this [rating] and result. [Rating.EASY] is "I know this" here, never an answer from
+ * Anki. [wasKnown] when it isn't the first one of the track.
+ */
 fun Track.after(
     result: Scheduled,
     at: Long,
     rating: Rating,
+    wasKnown: Boolean = false,
 ): Track {
-    val factor = if (rating == Rating.EASY) 1 - SPREAD + 2 * SPREAD * Random(id).nextDouble() else 1.0
+    val days =
+        if (rating == Rating.EASY) {
+            val again = if (wasKnown) result.intervalDays.toDouble() else 0.0
+            maxOf(KNOWN_DAYS, again) * (1 - SPREAD + 2 * SPREAD * Random(id).nextDouble())
+        } else {
+            result.intervalDays.toDouble()
+        }
     return copy(
         memory = result.memory,
         s90 = result.s90,
         lastReviewAt = at,
-        dueAt = at + (result.intervalDays * factor * MILLIS_PER_DAY).toLong(),
+        dueAt = at + (days * MILLIS_PER_DAY).toLong(),
     )
 }
