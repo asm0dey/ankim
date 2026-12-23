@@ -249,7 +249,7 @@ class ImportWorker(
         val cancelling = PendingIntent.getBroadcast(context, 0, cancel, PendingIntent.FLAG_IMMUTABLE)
         return Notification
             .Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_kurt)
             .setContentTitle(context.getString(if (state.isCancelling) R.string.import_cancelling else R.string.import_adding))
             .setProgress(100, (state.progress * 100).roundToInt(), false)
             .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))

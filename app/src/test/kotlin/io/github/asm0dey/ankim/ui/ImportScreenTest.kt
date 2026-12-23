@@ -1,5 +1,6 @@
 package io.github.asm0dey.ankim.ui
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -41,6 +42,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.WorkManagerTestInitHelper
 import io.github.asm0dey.ankim.AnkimApp
+import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.ItemKind
 import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.importer.DeckChoice
@@ -518,6 +520,10 @@ class ImportScreenTest {
         await("8 added")
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.notificationChannels.map { it.name.toString() } shouldContainExactly listOf("Adding decks")
+        // The launcher's own picture has wide margins, and is too small to see in the status bar.
+        val started = generateSequence { shadowOf(context as AnkimApp).nextStartedService }
+        val shown = started.firstNotNullOf { it.getParcelableExtra("KEY_NOTIFICATION", Notification::class.java) }
+        shown.smallIcon.resId shouldBe R.drawable.ic_kurt
     }
 
     @Test
