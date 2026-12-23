@@ -1,9 +1,14 @@
 package io.github.asm0dey.ankim
 
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
+import io.github.asm0dey.ankim.backup.DATABASE
+import io.github.asm0dey.ankim.backup.SETTINGS
+import io.github.asm0dey.ankim.data.Deck
+import io.github.asm0dey.ankim.data.ankimDatabase
 import io.github.asm0dey.ankim.session.TuneWorker
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.flow.first
@@ -44,5 +49,28 @@ class AppContainerTest {
             // With no reviews yet, it leaves everything as it was.
             app.container.settings.lastTunedAt
                 .first() shouldBe null
+        }
+
+    @Test
+    fun `settings that can't be read are the usual ones, and the progress is still there`() =
+        runBlocking<Unit> {
+            val db = ankimDatabase(app, DATABASE).build()
+            db.dao().insertDeck(Deck(name = "Spanish", enabled = true, language = "es"))
+            db.close()
+            app.preferencesDataStoreFile(SETTINGS).run {
+                parentFile!!.mkdirs()
+                writeBytes(ByteArray(300) { -1 })
+            }
+
+            app.container.settings.dailyMinutes
+                .first() shouldBe 15
+            app.container.settings.setDailyMinutes(20)
+            app.container.settings.dailyMinutes
+                .first() shouldBe 20
+            app.container.db
+                .dao()
+                .decks()
+                .single()
+                .name shouldBe "Spanish"
         }
 }

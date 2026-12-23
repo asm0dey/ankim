@@ -2,7 +2,9 @@ package io.github.asm0dey.ankim
 
 import android.app.Application
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
@@ -45,7 +47,14 @@ class AppContainer(
 
     val clock: Clock = PhoneClock
     val db = ankimDatabase(context, DATABASE).build()
-    val settings = Settings(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile(SETTINGS) })
+
+    // Without the defaults in place of a file that can't be read, the app couldn't start, and the progress would be out of reach.
+    val settings =
+        Settings(
+            PreferenceDataStoreFactory.create(ReplaceFileCorruptionHandler { emptyPreferences() }) {
+                context.preferencesDataStoreFile(SETTINGS)
+            },
+        )
 
     /** Recordings and pictures of all decks. */
     val mediaDir = File(context.filesDir, "media")
