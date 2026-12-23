@@ -8,15 +8,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.asm0dey.ankim.AnkimApp
+import io.github.asm0dey.ankim.Finished
 import io.github.asm0dey.ankim.MainActivity
 import io.github.asm0dey.ankim.data.Deck
 import io.github.asm0dey.ankim.data.Gap
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.ItemKind
+import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Track
 import io.github.asm0dey.ankim.data.TrackKind
 import kotlinx.coroutines.runBlocking
@@ -85,6 +88,30 @@ class AnkimNavTest {
         await("Kurt grew!")
         tap("Done for today")
         await("I'm 1 day long. See you tomorrow!")
+    }
+
+    @Test
+    fun `the end of a session is gone the next day, because Kurt isn't safe any more`() {
+        addDeck()
+        val phone = compose.activityRule.scenario
+        phone.recreate()
+        tap("Practice, 4 min")
+        compose.waitUntil(timeoutMillis = 5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performTextInput("la")
+        tap("Check")
+        tap("Continue")
+        await("Kurt is safe for today.")
+        phone.moveToState(Lifecycle.State.CREATED)
+        phone.moveToState(Lifecycle.State.RESUMED)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Kurt is safe for today.").assertExists()
+
+        phone.moveToState(Lifecycle.State.CREATED)
+        val growth = app.finished!!.end.growth
+        val yesterday = growth.after.copy(lastDay = growth.after.lastDay!!.minusDays(1))
+        app.finished = Finished(app.finished!!.end.copy(growth = growth.copy(after = yesterday)), Mode.PRACTICE)
+        phone.moveToState(Lifecycle.State.RESUMED)
+        await("Practice, 4 min")
     }
 
     @Test

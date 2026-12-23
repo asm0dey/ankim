@@ -29,6 +29,7 @@ import io.github.asm0dey.ankim.MainActivity
 import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.detectLanguage
+import io.github.asm0dey.ankim.kurt.studyDay
 
 private const val HOME = "home"
 private const val SESSION = "session/{$MODE}"
@@ -120,6 +121,20 @@ fun AnkimNav(
             }
         }
         composable(END) { entry ->
+            // What it says is true only on the day of the session.
+            LaunchedEffect(entry) {
+                entry.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    val day =
+                        app.finished
+                            ?.end
+                            ?.growth
+                            ?.after
+                            ?.lastDay
+                    val isOld = day != null && day < studyDay(app.clock.instant(), app.clock.zone)
+                    // A reminder may have opened Practice already.
+                    if (isOld && nav.currentDestination?.route == END) home()
+                }
+            }
             val finished = app.finished
             if (finished == null) {
                 // The app was killed since. What there was to see is on the home screen, too.

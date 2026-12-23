@@ -715,6 +715,16 @@ class SessionScreenTest {
     }
 
     @Test
+    fun `with nothing to study it looks again when the user comes back`() {
+        start()
+        await("Nothing to study right now")
+        compose.runOnIdle { phone.lifecycle.currentState = Lifecycle.State.CREATED }
+        data { fight() }
+        compose.runOnIdle { phone.lifecycle.currentState = Lifecycle.State.RESUMED }
+        await("Fill the gap")
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h568dp", fontScale = 2f)
     fun `on a small screen with large letters the answer buttons can be reached`() {
         data { fight(note = "A rule") }

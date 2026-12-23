@@ -200,7 +200,10 @@ class SessionViewModel(
 
     fun onShown() {
         if (!isInFront) lookingSince = SystemClock.elapsedRealtime()
+        val isBack = !isInFront
         isInFront = true
+        // Since then, another day can have begun, or cards were added.
+        if (isBack && ui == SessionUi.NothingToStudy && !isMoving) move { arrive(runner.startOrResume(mode)) }
     }
 
     fun onHidden() {
