@@ -152,29 +152,6 @@ abstract class AnkimDao {
         dayEnd: Long,
     ): List<StudyTrack>
 
-    /**
-     * The first track of the next new item that looks like none of the session, whose open tracks are [left]. From another
-     * deck only if [deckId] has none.
-     */
-    @Query(
-        """
-        SELECT id FROM (
-            $FRESH_TRACKS AND NOT $IS_FOLLOW_UP AND Item.front NOT IN (
-                SELECT Item.front FROM Item JOIN Track ON Track.itemId = Item.id
-                WHERE Track.id IN (:left) OR Track.id IN (SELECT trackId FROM Review WHERE sessionId = :sessionId)
-            )
-            ORDER BY Item.deckId != :deckId, Item.deckId, $MIXED, Track.id LIMIT 1
-        )
-        """,
-    )
-    abstract suspend fun anotherNewTrack(
-        dayStart: Long,
-        dayEnd: Long,
-        deckId: Long,
-        sessionId: Long,
-        left: List<Long>,
-    ): Long?
-
     /** Those of the tracks that can still be studied, in any order. */
     @Query("$STUDY_TRACKS AND Track.id IN (:ids)")
     abstract suspend fun studyTracks(ids: List<Long>): List<StudyTrack>

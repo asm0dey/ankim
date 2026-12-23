@@ -120,7 +120,7 @@ class SessionRunner(
                         save(left)
                     } else {
                         dao.queueUnlocked(now.toEpochMilli(), itemId = null)
-                        val plan = Plan(plan(now, today, settings::setNewItemsPaused).map { it.id }, done = 0, answers = 0, known = 0)
+                        val plan = Plan(plan(now, today, settings::setNewItemsPaused).map { it.id }, done = 0, answers = 0)
                         val session = Session(last?.id ?: 0, today.toEpochDay(), now.toEpochMilli(), null, mode, plan.toJson())
                         if (last == null) load(session.copy(id = dao.insertSession(session))) else save(load(session))
                     }
@@ -166,21 +166,20 @@ class SessionRunner(
     }
 
     /**
-     * The user knew this item before it was ever asked. It comes back in months, and another new item takes its place. Does
-     * nothing without [SessionState.canKnow].
+     * The user knew this item before it was ever asked. It comes back in months, and is done for this session. Does nothing
+     * without [SessionState.canKnow].
      */
     suspend fun know(): SessionState =
-        onShown { current, next ->
+        onShown { current, _ ->
             val plan = current.plan
             if (!current.canKnow) return@onShown plan
             recordKnown(current.tracks, clock.millis(), current.session.id, answered = null)
-            val left = withAnother(plan.left.drop(1), next.deckId, current.session.id)
-            plan.copy(left = left, answers = plan.answers + 1, known = plan.known + 1)
+            plan.copy(left = plan.left.drop(1), done = plan.done + 1, answers = plan.answers + 1)
         }
 
     /**
      * Like [know], but after the first answer to the item, which was right and was given to [trackId]. That answer becomes the
-     * one of a known item. Does nothing if it wasn't like that. A session that is finished stays as it is.
+     * one of a known item. Does nothing if it wasn't like that. The session stays as it is: the item is done already.
      */
     suspend fun knowAnswered(trackId: Long): SessionState =
         mutex.withLock {
@@ -195,10 +194,7 @@ class SessionRunner(
                     val isRight = answer?.rating == Rating.GOOD || answer?.rating == Rating.HARD
                     if (answer == null || !isRight || !isFirst || answer.sessionId != session.id) return@write current
                     recordKnown(tracks, answer.at, session.id, answer)
-                    if (session.finishedAt != null) return@write current
-                    val plan = current.plan
-                    val left = withAnother(plan.left, track.deckId, session.id)
-                    save(load(session.copy(plan = plan.copy(left = left, done = plan.done - 1, known = plan.known + 1).toJson())))
+                    current
                 },
             )
         }
@@ -215,16 +211,6 @@ class SessionRunner(
         val others = known.filter { it.id != answered?.trackId }
         dao.recordAnswers(others.map { Review(0, it.id, at, Rating.EASY, durationMs = 0, sessionId) }, known)
         if (answered != null) dao.markKnown(answered.id)
-    }
-
-    /** [left] after a new item that takes the place of a known one, if there is any. */
-    private suspend fun withAnother(
-        left: List<Long>,
-        deckId: Long,
-        sessionId: Long,
-    ): List<Long> {
-        val today = studyDay(clock.instant(), clock.zone)
-        return listOfNotNull(dao.anotherNewTrack(today.startMs(), today.endMs(), deckId, sessionId, left)) + left
     }
 
     /**
@@ -440,11 +426,9 @@ internal data class Plan(
     val left: List<Long>,
     val done: Int,
     val answers: Int,
-    /** Items that were marked as known, and so left the session. */
-    val known: Int,
 ) {
     val total get() = done + left.size
-    val isStudied get() = done + known > 0
+    val isStudied get() = done > 0
 
     /**
      * Whether it goes on, also when it only has to be finished. Without an answer it is planned anew: the user may have
@@ -457,14 +441,14 @@ internal data class Plan(
             .put("left", JSONArray(left))
             .put("done", done)
             .put("answers", answers)
-            .put("known", known)
             .toString()
 }
 
 internal fun planFrom(json: String): Plan =
     JSONObject(json).run {
         val left = getJSONArray("left")
-        Plan(List(left.length(), left::getLong), getInt("done"), getInt("answers"), getInt("known"))
+        // Earlier versions counted known items apart.
+        Plan(List(left.length(), left::getLong), getInt("done") + optInt("known"), getInt("answers"))
     }
 
 /** Never negative, whatever happened to the clock. */

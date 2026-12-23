@@ -24,6 +24,7 @@ import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.floats.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import kotlinx.coroutines.flow.first
@@ -248,8 +249,7 @@ class TunerTest {
         runBlocking<Unit> {
             study.words(study.deck("Known"), 100)
             val runner = study.runner()
-            runner.startOrResume(Mode.PRACTICE)
-            repeat(100) { runner.know() }
+            runner.know(100)
             answers(99)
             tuner().run()
             lastRun().shouldBeNull()
@@ -270,8 +270,7 @@ class TunerTest {
         runBlocking<Unit> {
             study.words(study.deck("Known"), 150)
             val runner = study.runner()
-            runner.startOrResume(Mode.PRACTICE)
-            repeat(20) { runner.know() }
+            runner.know(20)
             answers()
 
             suspend fun known() = dao.tunableTracks().filter { dao.reviews(it.id).last().rating == Rating.EASY }
@@ -284,7 +283,9 @@ class TunerTest {
             Fsrs(parameters().toFloatArray()).next(null, 0f, Rating.EASY).intervalDays shouldBeLessThan 30f
             known().associate { it.id to it.dueAt } shouldBe before
 
-            repeat(10) { runner.know() }
+            // Its reviews would come between.
+            dao.setEnabled(dao.deck("Deck with 100").shouldNotBeNull().id, false)
+            runner.know(10)
             val after = known()
             after shouldHaveSize 60
             for (track in after) track.days() shouldBe (54.0 plusOrMinus 11.0)

@@ -569,7 +569,8 @@ class SessionScreenTest {
         tap("I know this")
         await("See you in two months")
         question.item shouldNotBe first
-        question.run { done to total } shouldBe (0 to 3)
+        // The bar stays where the right answer took it.
+        question.run { done to total } shouldBe (1 to 4)
     }
 
     @Test

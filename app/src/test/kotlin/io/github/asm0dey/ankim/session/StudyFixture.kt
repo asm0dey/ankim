@@ -11,6 +11,7 @@ import io.github.asm0dey.ankim.data.Extra
 import io.github.asm0dey.ankim.data.Gap
 import io.github.asm0dey.ankim.data.Item
 import io.github.asm0dey.ankim.data.ItemKind
+import io.github.asm0dey.ankim.data.Mode
 import io.github.asm0dey.ankim.data.Review
 import io.github.asm0dey.ankim.data.Settings
 import io.github.asm0dey.ankim.data.Track
@@ -168,4 +169,16 @@ class StudyFixture : ExternalResource() {
         kind: TrackKind,
         field: String = "",
     ) = dao.tracks(item.id).single { it.kind == kind && it.field == field }
+}
+
+/** Marks the next [count] items as known, in as many sessions as it takes. The last one stays open. */
+suspend fun SessionRunner.know(count: Int) {
+    var state = startOrResume(Mode.PRACTICE)
+    repeat(count) {
+        if (state.exercise == null) {
+            finish()
+            state = startOrResume(Mode.PRACTICE)
+        }
+        state = know()
+    }
 }
