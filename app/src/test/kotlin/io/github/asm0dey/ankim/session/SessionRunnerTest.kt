@@ -784,12 +784,16 @@ class SessionRunnerTest {
 
             second.done to second.total shouldBe (1 to 9)
             second.trackId shouldBe planned[1]
-            val (removed, known) = dao.tracks(item.id).partition { it.removed }
-            known.map { it.kind } shouldContainExactly listOf(TrackKind.UNDERSTAND, TrackKind.RECALL, TrackKind.FIELD, TrackKind.GAP)
+            val (known, others) = dao.tracks(item.id).partition { it.kind in listOf(TrackKind.UNDERSTAND, TrackKind.RECALL) }
             known.forEach { it.shouldBeKnown(now) }
-            known.map { it.dueAt }.toSet() shouldHaveSize 4
-            known.flatMap { dao.reviews(it.id) }.map { it.rating } shouldBe List(4) { EASY }
-            removed.single().lastReviewAt.shouldBeNull()
+            known.map { it.dueAt }.toSet() shouldHaveSize 2
+            known.flatMap { dao.reviews(it.id) }.map { it.rating } shouldBe List(2) { EASY }
+            // Someone who knows the translation may still not know the article or the form in a sentence.
+            others shouldHaveSize 3
+            others.forEach { it.lastReviewAt.shouldBeNull() }
+            dao.freshTracks(now, now + DAY).none { it.track.itemId == item.id }.shouldBeTrue()
+            dao.freshTracks(now + DAY, now + 2 * DAY).filter { it.track.itemId == item.id }.map { it.track.kind } shouldContainExactly
+                listOf(TrackKind.FIELD, TrackKind.GAP)
 
             study.runner().startOrResume(Mode.PRACTICE) shouldBe second
         }

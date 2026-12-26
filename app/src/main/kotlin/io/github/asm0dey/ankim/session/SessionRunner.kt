@@ -166,14 +166,15 @@ class SessionRunner(
     }
 
     /**
-     * The user knew this item before it was ever asked. It comes back in months, and is done for this session. Does nothing
-     * without [SessionState.canKnow].
+     * The user knew this item before it was ever asked. It comes back in months, and is done for this session. Of a word, only
+     * the translation counts as known, both ways: its forms and gaps are still to be asked. Does nothing without
+     * [SessionState.canKnow].
      */
     suspend fun know(): SessionState =
-        onShown { current, _ ->
+        onShown { current, next ->
             val plan = current.plan
             if (!current.canKnow) return@onShown plan
-            recordKnown(current.tracks, clock.millis(), current.session.id, answered = null)
+            recordKnown(current.tracks, next.track.id, clock.millis(), current.session.id, answered = null)
             plan.copy(left = plan.left.drop(1), done = plan.done + 1, answers = plan.answers + 1)
         }
 
@@ -193,21 +194,23 @@ class SessionRunner(
                     val isFirst = !track.track.imported && tracks.all { it.id == trackId || it.lastReviewAt == null }
                     val isRight = answer?.rating == Rating.GOOD || answer?.rating == Rating.HARD
                     if (answer == null || !isRight || !isFirst || answer.sessionId != session.id) return@write current
-                    recordKnown(tracks, answer.at, session.id, answer)
+                    recordKnown(tracks, trackId, answer.at, session.id, answer)
                     current
                 },
             )
         }
 
-    /** Within a transaction, for all [tracks] of an item. One of them can have been [answered] already. */
+    /** Within a transaction, for the [asked] one of an item's [tracks] and for the translation. The first can have been [answered]. */
     private suspend fun recordKnown(
         tracks: List<Track>,
+        asked: Long,
         at: Long,
         sessionId: Long,
         answered: Review?,
     ) {
         val result = fsrs().next(null, 0f, Rating.EASY)
-        val known = tracks.filter { !it.removed }.map { it.after(result, at, Rating.EASY).copy(startedAt = at) }
+        val isKnown = { track: Track -> track.id == asked || track.kind == TrackKind.UNDERSTAND || track.kind == TrackKind.RECALL }
+        val known = tracks.filter { !it.removed && isKnown(it) }.map { it.after(result, at, Rating.EASY).copy(startedAt = at) }
         val others = known.filter { it.id != answered?.trackId }
         dao.recordAnswers(others.map { Review(0, it.id, at, Rating.EASY, durationMs = 0, sessionId) }, known)
         if (answered != null) dao.markKnown(answered.id)
