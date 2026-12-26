@@ -202,6 +202,15 @@ private fun Note(home: Home) {
     ) {
         Text(stringResource(R.string.kurt), color = scheme.onSurface, style = MaterialTheme.typography.titleMedium)
         Text(says(home), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        if (home.hasDeck) {
+            val kurt = home.today.kurt
+            val next = if (kurt.hasRoomForCube) R.plurals.next_stripe_and_cube else R.plurals.next_stripe
+            Text(
+                pluralStringResource(next, kurt.daysToStripe, kurt.daysToStripe),
+                color = scheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         if (home.hasDeck && home.toStudy == Today.NEW_TOMORROW) {
             Text(stringResource(R.string.new_tomorrow), color = scheme.onSurface, style = MaterialTheme.typography.bodyMedium)
         }

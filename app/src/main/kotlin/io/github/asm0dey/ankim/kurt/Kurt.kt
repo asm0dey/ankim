@@ -14,6 +14,12 @@ data class Kurt(
     val lastDay: LocalDate? = null,
 ) {
     val stripes get() = length / STRIPE
+
+    /** Days of study, from 1 to 7. */
+    val daysToStripe get() = STRIPE - length % STRIPE
+
+    /** Whether the next stripe comes with an ice cube. */
+    val hasRoomForCube get() = cubes < MAX_CUBES
 }
 
 enum class Mood { NEW, HAPPY, FROZEN, SAD }
@@ -68,7 +74,7 @@ fun Kurt.finishSession(today: LocalDate): Growth {
     val length = before.length + 1
     val streak = before.streak + 1
     val newStripe = length % STRIPE == 0
-    val cubeWon = newStripe && before.cubes < MAX_CUBES
+    val cubeWon = newStripe && before.hasRoomForCube
     val after = Kurt(length, streak, maxOf(before.bestStreak, streak), before.cubes + if (cubeWon) 1 else 0, today)
     return Growth(before, after, grew = true, newStripe = newStripe, cubeWon = cubeWon)
 }

@@ -131,6 +131,7 @@ class HomeScreenTest {
         compose.onAllNodes(hasClickAction()).fetchSemanticsNodes() shouldHaveSize 2
         compose.onNodeWithText("Settings").performClick()
         opensSettings shouldBe true
+        compose.onNodeWithText("to earn a stripe", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Add your first deck").performClick()
         addsDeck shouldBe true
     }
@@ -164,6 +165,26 @@ class HomeScreenTest {
             Triple(Kurt(13, 9, 20, 2), 3L, "Brrr! Your ice cubes kept me at 13 days. Study with me and I thaw."),
             Triple(Kurt(13, 9, 20, 0), 14L, "There you are! I only lost one stripe. We can knit it back."),
             Triple(Kurt(5, 5, 5, 0), 14L, "There you are! I missed you. Let's grow again."),
+        )
+        ) {
+            runBlocking {
+                study.dao.saveKurt(KurtRow(kurt.copy(lastDay = today.minusDays(daysAgo))))
+                load()
+            }
+            isShown(words)
+        }
+    }
+
+    @Test
+    fun `it says how far the next stripe is, and whether an ice cube comes with it`() {
+        show(Kurt(13, 9, 20, 2))
+        isShown("Study 1 more day to earn a stripe and an ice cube.")
+        for (
+        (kurt, daysAgo, words) in listOf(
+            Triple(Kurt(14, 9, 20, 2), 0L, "Study 7 more days to earn a stripe and an ice cube."),
+            Triple(Kurt(12, 9, 20, 3), 1L, "Study 2 more days to earn a stripe."),
+            // One of the three was spent on the missed day.
+            Triple(Kurt(12, 9, 20, 3), 2L, "Study 2 more days to earn a stripe and an ice cube."),
         )
         ) {
             runBlocking {

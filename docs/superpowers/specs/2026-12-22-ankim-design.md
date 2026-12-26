@@ -137,7 +137,7 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 | Missed without enough cubes | Kurt loses one stripe (7 days), never going below 1 |
 | Away for weeks | Still one stripe for the whole absence |
 
-**Call:** if the cubes can't cover the whole gap, none are spent. At most 3 are held.
+**Call:** if the cubes can't cover the whole gap, none are spent. At most 3 are held. The home screen says how many more days of study earn the next stripe, and the ice cube if there is room for it.
 
 **Ice (decided: freezes must look frosty):** the freeze item is an ice cube. When cubes save him, Kurt appears frozen in a block of ice with icicles and snow, keeping his length. The next finished session thaws him, and he then grows as usual.
 

@@ -48,6 +48,15 @@
         <item quantity="one">%d ice cube</item>
         <item quantity="other">%d ice cubes</item>
     </plurals>
+    <plurals name="next_stripe_and_cube">
+        <item quantity="one">Study %d more day to earn a stripe and an ice cube.</item>
+        <item quantity="other">Study %d more days to earn a stripe and an ice cube.</item>
+    </plurals>
+    <!-- When no more ice cubes can be held -->
+    <plurals name="next_stripe">
+        <item quantity="one">Study %d more day to earn a stripe.</item>
+        <item quantity="other">Study %d more days to earn a stripe.</item>
+    </plurals>
     <string name="says_no_deck">Hi, I\'m Kurt! Give me a deck, and I grow with every day you study.</string>
     <string name="says_new">Hi, I\'m Kurt! I\'m very short. Four minutes with me and I grow by a day.</string>
     <string name="says_looking">One moment, I\'m looking through our cards.</string>
