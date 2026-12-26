@@ -11,9 +11,9 @@ rust = "1.101.0"
 "cargo:cargo-ndk" = "4.1.2"
 
 [env]
-# compileSdk 37 (app/build.gradle.kts) and AGP 9.4.1's default build-tools
+# compileSdk 37.1 (app/build.gradle.kts) and AGP 9.5.3's default build-tools
 # (ToolsRevisionUtils.DEFAULT_BUILD_TOOLS_REVISION). Bump with AGP.
-ANDROID_SDK_PACKAGES = "platforms/android-37.0 build-tools/36.0.0 platform-tools"
+ANDROID_SDK_PACKAGES = "platforms/android-37.1 build-tools/36.0.0 platform-tools"
 
 # Thin wrappers: the commands themselves live in Gradle.
 [tasks.setup]

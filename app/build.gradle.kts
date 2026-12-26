@@ -45,7 +45,9 @@ val buildRustAndroid =
 
 android {
     namespace = "io.github.asm0dey.ankim"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
