@@ -121,6 +121,7 @@ fun HomeScreen(
     onStudy: (Mode) -> Unit,
     onAddDeck: () -> Unit,
     onSettings: () -> Unit,
+    onProgress: () -> Unit,
     hint: @Composable () -> Unit = {},
 ) {
     val kurt = home.today.kurt
@@ -132,6 +133,7 @@ fun HomeScreen(
             val add = addLabel(adding)
             FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 if (home.hasDeck || add != R.string.home_add_another) QuietButton(stringResource(add), onAddDeck)
+                if (home.hasDeck) QuietButton(stringResource(R.string.home_progress), onProgress)
                 QuietButton(stringResource(R.string.settings), onSettings)
             }
             Note(home)

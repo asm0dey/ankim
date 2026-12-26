@@ -13,13 +13,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The version of the tables. Each step up needs a migration in [ankimDatabase], which also serves older backups. */
-const val SCHEMA = 2
+const val SCHEMA = 3
 
 /** The database called [name], which can also be a path. */
 fun ankimDatabase(
     context: Context,
     name: String,
-): RoomDatabase.Builder<AnkimDatabase> = Room.databaseBuilder(context, AnkimDatabase::class.java, name).addMigrations(DECK_TYPES)
+): RoomDatabase.Builder<AnkimDatabase> =
+    Room.databaseBuilder(context, AnkimDatabase::class.java, name).addMigrations(DECK_TYPES, UNASKED_FORMS)
 
 private val DECK_TYPES =
     object : Migration(1, 2) {
@@ -30,6 +31,28 @@ private val DECK_TYPES =
             )
             // Nobody knows which deck has which. With too many, a type is only asked about again when all these decks are gone.
             connection.execSQL("INSERT INTO DeckType SELECT Deck.id, NoteMapping.noteTypeKey FROM Deck, NoteMapping")
+        }
+    }
+
+/**
+ * "I know this" was once said for all tracks of a word. It was meant for the translation, and so the others are new again, unless
+ * they were asked since. Those that weren't asked have no duration. The tables stay as they are.
+ */
+private val UNASKED_FORMS =
+    object : Migration(2, 3) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL(
+                """
+                UPDATE Track SET stability = NULL, difficulty = NULL, stabilityFast = NULL, s90 = 0, lastReviewAt = NULL, dueAt = NULL,
+                    queuedAt = NULL, startedAt = NULL
+                WHERE kind IN ('FIELD', 'GAP') AND NOT imported AND itemId IN (SELECT id FROM Item WHERE kind = 'WORD') AND (
+                    SELECT count(*) = 1 AND max(rating = 'EASY' AND durationMs = 0) FROM Review WHERE trackId = Track.id
+                )
+                """,
+            )
+            connection.execSQL(
+                "DELETE FROM Review WHERE trackId IN (SELECT id FROM Track WHERE kind IN ('FIELD', 'GAP') AND startedAt IS NULL)",
+            )
         }
     }
 

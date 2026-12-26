@@ -31,6 +31,7 @@
     <string name="home_practice">Practice, 4 min</string>
     <string name="home_practice_other">Practice</string>
     <string name="home_flip">Flip cards</string>
+    <string name="home_progress">Progress</string>
     <string name="home_continue_practice">Continue practicing</string>
     <string name="home_continue_flip">Continue flipping</string>
     <string name="home_add_deck">Add your first deck</string>
@@ -291,6 +292,25 @@
     </string-array>
 
     <!-- Settings -->
+    <string name="progress_title">Your progress</string>
+    <string name="progress_deck">Deck</string>
+    <string name="progress_all_decks">All decks</string>
+    <plurals name="words_known">
+        <item quantity="one">%d word known</item>
+        <item quantity="other">%d words known</item>
+    </plurals>
+    <string name="progress_gained">%+d in the last 7 days</string>
+    <string name="progress_known_why">You know a word when Ankim can wait a month or longer before it asks again, both ways.</string>
+    <string name="progress_first_week">This is your first week. After it, you\'ll see here how the number grows.</string>
+    <string name="progress_week">%1$s: %2$d</string>
+    <string name="progress_very_strong">Very strong: %d</string>
+    <string name="progress_strong">Strong: %d</string>
+    <string name="progress_growing">Growing: %d</string>
+    <string name="progress_weak">Weak: %d</string>
+    <string name="progress_new">New: %d</string>
+    <string name="progress_gaps">Gaps known: %1$d of %2$d</string>
+    <string name="progress_forms">Articles and other forms known: %1$d of %2$d</string>
+
     <string name="settings">Settings</string>
     <string name="settings_minutes">Minutes a day</string>
     <string name="settings_minutes_why">With less time, new cards come more slowly.</string>

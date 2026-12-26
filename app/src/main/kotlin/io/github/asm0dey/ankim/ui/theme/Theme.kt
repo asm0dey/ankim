@@ -37,6 +37,8 @@ data class AnkimColors(
     /** The values of a choice field, in the order of its options. Later options get [neutralChoice]. */
     val choices: List<Color>,
     val neutralChoice: Color,
+    /** How well words are known, the strongest first. */
+    val strength: List<Color>,
 )
 
 // The background is also R.color.ground, which Android shows before the first frame.
@@ -131,6 +133,7 @@ internal val LightColors =
         skyShade = Color(0xFF312E81).copy(alpha = 0.18f),
         choices = listOf(Color(0xFF1D4ED8), Color(0xFFB91C1C), Color(0xFF166534)),
         neutralChoice = Color(0xFF475569),
+        strength = listOf(Color(0xFF312E81), Color(0xFF4F46E5), Color(0xFF6F74F2), Color(0xFF9AA8F8)),
     )
 
 internal val DarkColors =
@@ -146,6 +149,7 @@ internal val DarkColors =
         skyShade = Color(0xFF100E26).copy(alpha = 0.4f),
         choices = listOf(Color(0xFF93C5FD), Color(0xFFFCA5A5), Color(0xFF86EFAC)),
         neutralChoice = Color(0xFFCBD5E1),
+        strength = listOf(Color(0xFFE0E7FF), Color(0xFFA5B4FC), Color(0xFF818CF8), Color(0xFF6366F1)),
     )
 
 private val Fredoka =

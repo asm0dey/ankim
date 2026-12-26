@@ -57,6 +57,40 @@ data class Score(
     val missed: Int,
 )
 
+/**
+ * How many words of a deck are how strong: the longer Ankim waits until it asks again, the stronger. A word is as strong as the
+ * weaker direction of its translation. A flip card counts as a word.
+ */
+data class DeckProgress(
+    val deckId: Long,
+    val name: String,
+    /** For three months or longer. */
+    val veryStrong: Int,
+    /** For [KNOWN_MS] or longer. */
+    val strong: Int,
+    /** For a week or longer. */
+    val growing: Int,
+    val weak: Int,
+    val unseen: Int,
+    val gaps: Int,
+    val knownGaps: Int,
+    /** What a deck says about words besides their meaning, such as articles. */
+    val forms: Int,
+    val knownForms: Int,
+) {
+    val known get() = veryStrong + strong
+}
+
+data class DeckTrack(
+    @Embedded val track: Track,
+    val deckId: Long,
+)
+
+private const val DAY_MS = 86_400_000L
+
+/** What Ankim waits at least until it asks again for something that is known: a month. */
+const val KNOWN_MS = 30 * DAY_MS
+
 data class GivenAnswer(
     val trackId: Long,
     val at: Long,
@@ -71,6 +105,12 @@ private const val IS_FOLLOW_UP = "(Track.kind IN ('RECALL', 'FIELD') OR (Track.k
  * already.
  */
 private const val IS_LEARNED = "(NOT Track.imported AND Track.id NOT IN (SELECT trackId FROM Review WHERE rating = 'EASY'))"
+
+/** Of a Track: whether it asks for the translation, or is a flip card. */
+private const val IS_WORD = "Track.kind IN ('UNDERSTAND', 'RECALL', 'PLAIN')"
+
+/** How long Ankim waits after the last review of a Track until the next. */
+private const val WAIT = "coalesce(Track.dueAt - Track.lastReviewAt, 0)"
 
 /** The tracks of enabled decks that weren't removed and whose item still has their gap. To be continued with AND. */
 private const val STUDY_TRACKS = """
@@ -287,6 +327,44 @@ abstract class AnkimDao {
         from: Long,
         until: Long,
     ): Score
+
+    /** Those that are on come first. */
+    @Query(
+        """
+        WITH Word AS (
+            SELECT Item.deckId, max(Track.startedAt IS NOT NULL) AS isStarted, min($WAIT) AS wait
+            FROM Track JOIN Item ON Item.id = Track.itemId WHERE NOT Track.removed AND $IS_WORD GROUP BY Item.id
+        ), Other AS (
+            SELECT Item.deckId, Track.kind, count(*) AS total, sum($WAIT >= $KNOWN_MS) AS known
+            FROM Track JOIN Item ON Item.id = Track.itemId
+            WHERE NOT Track.removed AND (Track.kind = 'FIELD' OR (Track.kind = 'GAP' AND Item.gap_sentence IS NOT NULL))
+            GROUP BY Item.deckId, Track.kind
+        )
+        SELECT Deck.id AS deckId, Deck.name, coalesce(sum(wait >= 90 * $DAY_MS), 0) AS veryStrong,
+            coalesce(sum(wait >= $KNOWN_MS AND wait < 90 * $DAY_MS), 0) AS strong,
+            coalesce(sum(wait >= 7 * $DAY_MS AND wait < $KNOWN_MS), 0) AS growing,
+            coalesce(sum(isStarted AND wait < 7 * $DAY_MS), 0) AS weak, coalesce(sum(NOT isStarted), 0) AS unseen,
+            coalesce(gap.total, 0) AS gaps, coalesce(gap.known, 0) AS knownGaps,
+            coalesce(form.total, 0) AS forms, coalesce(form.known, 0) AS knownForms
+        FROM Deck LEFT JOIN Word ON Word.deckId = Deck.id
+        LEFT JOIN Other gap ON gap.deckId = Deck.id AND gap.kind = 'GAP'
+        LEFT JOIN Other form ON form.deckId = Deck.id AND form.kind = 'FIELD'
+        GROUP BY Deck.id ORDER BY NOT Deck.enabled, Deck.id
+        """,
+    )
+    abstract suspend fun deckProgress(): List<DeckProgress>
+
+    /** The tracks that make up words, of those words where all of them were started. The others can't be known yet. */
+    @Query(
+        """
+        SELECT Track.*, Item.deckId FROM Track JOIN Item ON Item.id = Track.itemId
+        WHERE NOT Track.removed AND $IS_WORD AND Item.id NOT IN (
+            SELECT Item.id FROM Track JOIN Item ON Item.id = Track.itemId
+            WHERE NOT Track.removed AND $IS_WORD AND Track.startedAt IS NULL
+        )
+        """,
+    )
+    abstract suspend fun startedWords(): List<DeckTrack>
 
     /** When the first session of each day began, of those from [since] on. Only finished ones, as for Kurt. */
     @Query(

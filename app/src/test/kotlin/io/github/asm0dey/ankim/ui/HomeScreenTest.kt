@@ -82,10 +82,7 @@ class HomeScreenTest {
             AnkimTheme {
                 Surface {
                     home?.let {
-                        HomeScreen(it, adding, chosen::add, { addsDeck = true }, {
-                            opensSettings =
-                                true
-                        })
+                        HomeScreen(it, adding, chosen::add, { addsDeck = true }, { opensSettings = true }, onProgress = {})
                     }
                 }
             }
@@ -283,7 +280,7 @@ class HomeScreenTest {
         val model = HomeViewModel(slow, study.dao, study.settings, study.clock)
         compose.setContent {
             LaunchedEffect(Unit) { model.load() }
-            AnkimTheme { Surface { model.home?.let { HomeScreen(it, adding, chosen::add, {}, {}) } } }
+            AnkimTheme { Surface { model.home?.let { HomeScreen(it, adding, chosen::add, {}, {}, {}) } } }
         }
 
         fun awaitText(text: String) =

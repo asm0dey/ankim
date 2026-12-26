@@ -32,10 +32,12 @@ import io.github.asm0dey.ankim.Finished
 import io.github.asm0dey.ankim.MainActivity
 import io.github.asm0dey.ankim.R
 import io.github.asm0dey.ankim.data.Mode
+import io.github.asm0dey.ankim.fsrs.Fsrs
 import io.github.asm0dey.ankim.importer.ImportState
 import io.github.asm0dey.ankim.importer.detectLanguage
 import io.github.asm0dey.ankim.kurt.studyDay
 import io.github.asm0dey.ankim.ui.theme.ClayButton
+import kotlinx.coroutines.flow.first
 
 private const val HOME = "home"
 private const val SESSION = "session/{$MODE}"
@@ -43,6 +45,7 @@ private const val END = "end"
 private const val IMPORT = "import"
 private const val SETTINGS = "settings"
 private const val NOTICES = "notices"
+private const val PROGRESS = "progress"
 
 private fun session(mode: Mode) = "session/$mode"
 
@@ -111,6 +114,7 @@ fun AnkimNav(
                         onStudy = { mode -> entry.ifInFront { study(mode) } },
                         onAddDeck = { entry.ifInFront { nav.navigate(IMPORT) } },
                         onSettings = { entry.ifInFront { nav.navigate(SETTINGS) } },
+                        onProgress = { entry.ifInFront { nav.navigate(PROGRESS) } },
                         hint = { if (remindersOn && !hintClosed) BlockedHint(onClose = { model.save { setBlockedHintClosed() } }) },
                     )
                 }
@@ -185,6 +189,14 @@ fun AnkimNav(
                 model,
                 onNotices = { entry.ifInFront { nav.navigate(NOTICES) } },
                 onRestart = { restart(context) },
+                onLeave = { entry.ifInFront(::home) },
+            )
+        }
+        composable(PROGRESS) { entry ->
+            ProgressScreen(
+                viewModel {
+                    ProgressViewModel(app.db.dao(), { Fsrs(app.settings.fsrsParameters.first()) }, app.clock)
+                },
                 onLeave = { entry.ifInFront(::home) },
             )
         }

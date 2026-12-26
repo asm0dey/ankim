@@ -141,6 +141,14 @@ Decided: the mascot is Kurt, a dachshund who grows. "Kurz" is German for short.
 
 **Ice (decided: freezes must look frosty):** the freeze item is an ice cube. When cubes save him, Kurt appears frozen in a block of ice with icicles and snow, keeping his length. The next finished session thaws him, and he then grows as usual.
 
+### Your progress
+
+One step from home, for all decks or one of them (decided).
+
+- **Strength** is how long the app waits before it asks again: very strong from 3 months, strong from 1 month, growing from 1 week, weak below that. A word is as strong as the weaker direction of its translation, because picking one of four is easy without really knowing it.
+- **Known** means strong or very strong. The number of known words is the main thing on the page, with what the last 7 days added and a bar for each of the last 12 weeks.
+- Gaps, and articles and other forms, are counted apart, so that they don't hold the number down.
+
 ### Prizes and achievements
 
 - **Chest:** one after the first session of each day. Contents vary: an ice cube, a sweater pattern, a hat, a scene for Kurt, or a card style. **Call:** at least one ice cube every 7 chests while holding fewer than 3, and no duplicate cosmetics until the set is complete.

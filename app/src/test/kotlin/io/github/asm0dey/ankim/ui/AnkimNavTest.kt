@@ -173,6 +173,16 @@ class AnkimNavTest {
     }
 
     @Test
+    fun `progress is one step from home`() {
+        addDeck()
+        compose.activityRule.scenario.recreate()
+        tap("Progress")
+        await("Gaps known: 0 of 1")
+        tap("Back")
+        await("Practice, 4 min")
+    }
+
+    @Test
     fun `Back leaves a session, and home is behind it`() {
         addDeck()
         compose.activityRule.scenario.recreate()
